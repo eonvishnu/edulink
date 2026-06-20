@@ -53,6 +53,8 @@ const NAV: NavSection[] = [
     title: 'Finance',
     items: [
       { label: 'Fee Records', href: '/fees', icon: CreditCard },
+      { label: 'Collect Fee', href: '/feecollection', icon: CreditCard },
+
     ],
   },
   {
