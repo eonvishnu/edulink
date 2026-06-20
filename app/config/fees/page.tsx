@@ -1,136 +1,143 @@
 'use client';
 
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect } from 'react';
 import { db } from '@/lib/firebase';
 import { useAuth } from '@/context/AuthContext';
 import {
-  collection, onSnapshot, doc, setDoc,
-  updateDoc, deleteDoc, serverTimestamp,
+  collection, onSnapshot, doc, setDoc, serverTimestamp,
 } from 'firebase/firestore';
 import {
   Plus, X, Trash2, ChevronRight, Pencil, Check,
   AlertCircle, IndianRupee, Bus, BookOpen, Layers,
-  Sparkles, GripVertical, MoreHorizontal, Copy,
-  ArrowUpDown, Eye, EyeOff, Tag, Loader2,
-  ChevronDown,
+  Sparkles, Loader2, Tag, Eye, EyeOff,
 } from 'lucide-react';
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
 type FeeCategory = 'tuition' | 'transport' | 'books' | 'misc';
+type FeeMode     = 'term' | 'annual';
 
 interface TuitionEntry {
-  classLabel: string;   // "1", "2", … "12", or custom
-  amount: number;
-  termMode: 'monthly' | 'quarterly' | 'annual';
+  classLabel: string;
+  amount    : number;
 }
-
 interface TransportEntry {
-  id: string;
-  label: string;        // Route name / Zone / Pickup code
-  amount: number;
+  id      : string;
+  label   : string;
+  amount  : number;
   termMode: 'monthly' | 'quarterly' | 'annual';
 }
-
 interface BooksEntry {
-  id: string;
-  classLabel: string;   // "All" or specific class
-  amount: number;
-  note: string;
+  id        : string;
+  classLabel: string;
+  amount    : number;
+  note      : string;
 }
-
 interface MiscFee {
-  id: string;
-  name: string;
-  amount: number;
+  id          : string;
+  name        : string;
+  amount      : number;
   applicableTo: 'all' | 'class' | 'optional';
-  classLabel?: string;
-  frequency: 'once' | 'monthly' | 'annual';
-  isActive: boolean;
+  classLabel? : string;
+  frequency   : 'once' | 'monthly' | 'annual';
+  isActive    : boolean;
 }
-
+interface FeeSchedule {
+  type         : FeeMode;
+  terms        : { name: string; dueDate: string }[];
+  annualDueDate: string;
+  finalDueDate : string;
+}
 interface FeeStructureDoc {
-  tuition: TuitionEntry[];
+  tuition  : TuitionEntry[];
   transport: TransportEntry[];
-  books: BooksEntry[];
-  misc: MiscFee[];
+  books    : BooksEntry[];
+  misc     : MiscFee[];
+  schedule?: FeeSchedule;
   updatedAt?: unknown;
 }
 
-// ── Helpers ────────────────────────────────────────────────────────────────
+// ── Constants ──────────────────────────────────────────────────────────────
+
+const CLASS_LABELS = ['1','2','3','4','5','6','7','8','9','10','11','12'];
+const uid = () => crypto.randomUUID().slice(0, 8);
+
+const EMPTY: FeeStructureDoc = {
+  tuition  : CLASS_LABELS.map(c => ({ classLabel: c, amount: 0 })),
+  transport: [],
+  books    : CLASS_LABELS.map(c => ({ id: uid(), classLabel: c, amount: 0, note: '' })),
+  misc     : [],
+  schedule : {
+    type         : 'term',
+    terms        : [
+      { name: 'Term 1', dueDate: '' },
+      { name: 'Term 2', dueDate: '' },
+      { name: 'Term 3', dueDate: '' },
+    ],
+    annualDueDate: '',
+    finalDueDate : '',
+  },
+};
+
+const FREQ_OPTS: { value: MiscFee['frequency']; label: string }[] = [
+  { value: 'once',    label: 'One-time' },
+  { value: 'monthly', label: 'Monthly'  },
+  { value: 'annual',  label: 'Annual'   },
+];
+
+const TABS: { id: FeeCategory; label: string; icon: React.ReactNode; accent: string }[] = [
+  { id: 'tuition',   label: 'Tuition',   icon: <Layers size={13}/>,   accent: '#2563EB' },
+  { id: 'transport', label: 'Transport', icon: <Bus size={13}/>,       accent: '#D97706' },
+  { id: 'books',     label: 'Books',     icon: <BookOpen size={13}/>,  accent: '#059669' },
+  { id: 'misc',      label: 'Misc',      icon: <Sparkles size={13}/>,  accent: '#7C3AED' },
+];
+
 const fmt = (n: number) =>
   new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(n);
 
-const CLASS_LABELS = ['1','2','3','4','5','6','7','8','9','10','11','12'];
-const TERM_OPTS: { value: TuitionEntry['termMode']; label: string }[] = [
-  { value:'monthly',    label:'Monthly'   },
-  { value:'quarterly',  label:'Quarterly' },
-  { value:'annual',     label:'Annual'    },
-];
-const FREQ_OPTS: { value: MiscFee['frequency']; label: string }[] = [
-  { value:'once',    label:'One-time' },
-  { value:'monthly', label:'Monthly'  },
-  { value:'annual',  label:'Annual'   },
-];
-const CATEGORY_META: Record<FeeCategory, { label: string; color: string; icon: React.ReactNode }> = {
-  tuition:   { label:'Tuition Fee',   color:'#2563EB', icon:<Layers size={14}/>      },
-  transport: { label:'Van / Transport',color:'#D97706', icon:<Bus size={14}/>         },
-  books:     { label:'Books Fee',      color:'#059669', icon:<BookOpen size={14}/>    },
-  misc:      { label:'Miscellaneous',  color:'#7C3AED', icon:<Sparkles size={14}/>    },
-};
+// ── Component ──────────────────────────────────────────────────────────────
 
-const uid = () => crypto.randomUUID().slice(0, 8);
-
-const EMPTY_STRUCTURE: FeeStructureDoc = {
-  tuition:   CLASS_LABELS.map(c => ({ classLabel: c, amount: 0, termMode:'monthly' })),
-  transport: [],
-  books:     CLASS_LABELS.map(c => ({ id: uid(), classLabel: c, amount: 0, note:'' })),
-  misc:      [],
-};
-
-// ── Main Component ─────────────────────────────────────────────────────────
 export default function FeeStructurePage() {
   const { profile, loading: authLoading } = useAuth();
-  const [data,        setData]        = useState<FeeStructureDoc>(EMPTY_STRUCTURE);
-  const [loading,     setLoading]     = useState(true);
-  const [saving,      setSaving]      = useState(false);
-  const [saved,       setSaved]       = useState(false);
-  const [activeTab,   setActiveTab]   = useState<FeeCategory>('tuition');
-  const [dirty,       setDirty]       = useState(false);
+
+  const [data,      setData     ] = useState<FeeStructureDoc>(EMPTY);
+  const [loading,   setLoading  ] = useState(true);
+  const [saving,    setSaving   ] = useState(false);
+  const [saved,     setSaved    ] = useState(false);
+  const [activeTab, setActiveTab] = useState<FeeCategory>('tuition');
+  const [dirty,     setDirty    ] = useState(false);
 
   // transport modal
-  const [trModal,     setTrModal]     = useState(false);
-  const [trEdit,      setTrEdit]      = useState<TransportEntry | null>(null);
-  const [trLabel,     setTrLabel]     = useState('');
-  const [trAmount,    setTrAmount]    = useState('');
-  const [trTerm,      setTrTerm]      = useState<TransportEntry['termMode']>('monthly');
-  const [trError,     setTrError]     = useState('');
+  const [trModal,  setTrModal ] = useState(false);
+  const [trEdit,   setTrEdit  ] = useState<TransportEntry | null>(null);
+  const [trLabel,  setTrLabel ] = useState('');
+  const [trAmount, setTrAmount] = useState('');
+  const [trTerm,   setTrTerm  ] = useState<TransportEntry['termMode']>('annual');
+  const [trError,  setTrError ] = useState('');
 
   // misc modal
-  const [miscModal,   setMiscModal]   = useState(false);
-  const [miscEdit,    setMiscEdit]    = useState<MiscFee | null>(null);
-  const [miscName,    setMiscName]    = useState('');
-  const [miscAmount,  setMiscAmount]  = useState('');
-  const [miscApply,   setMiscApply]   = useState<MiscFee['applicableTo']>('all');
-  const [miscClass,   setMiscClass]   = useState('');
-  const [miscFreq,    setMiscFreq]    = useState<MiscFee['frequency']>('once');
-  const [miscError,   setMiscError]   = useState('');
+  const [miscModal,  setMiscModal ] = useState(false);
+  const [miscEdit,   setMiscEdit  ] = useState<MiscFee | null>(null);
+  const [miscName,   setMiscName  ] = useState('');
+  const [miscAmount, setMiscAmount] = useState('');
+  const [miscApply,  setMiscApply ] = useState<MiscFee['applicableTo']>('all');
+  const [miscClass,  setMiscClass ] = useState('');
+  const [miscFreq,   setMiscFreq  ] = useState<MiscFee['frequency']>('once');
+  const [miscError,  setMiscError ] = useState('');
 
-  // delete confirm
-  const [delConfirm,  setDelConfirm]  = useState<{ type: 'transport'|'misc'; id: string; label: string } | null>(null);
+  const [delConfirm, setDelConfirm] = useState<{ type: 'transport' | 'misc'; id: string; label: string } | null>(null);
 
   // ── Firestore ─────────────────────────────────────────────────────────────
   useEffect(() => {
     if (authLoading || !profile?.schoolId) return;
     const unsub = onSnapshot(
-      doc(db, 'schools', profile.schoolId, 'settings', 'feeStructure'),
+      doc(db, 'schools', profile.schoolId, 'config', 'feeStructure'),
       snap => {
         if (snap.exists()) {
           const d = snap.data() as FeeStructureDoc;
-          // merge: ensure all classes present in tuition/books
-          const tuition = CLASS_LABELS.map(c => d.tuition?.find(t => t.classLabel === c) || { classLabel: c, amount: 0, termMode:'monthly' as const });
-          const books   = CLASS_LABELS.map(c => d.books?.find(b => b.classLabel === c) || { id: uid(), classLabel: c, amount: 0, note:'' });
-          setData({ ...EMPTY_STRUCTURE, ...d, tuition, books });
+          const tuition = CLASS_LABELS.map(c => d.tuition?.find(t => t.classLabel === c) ?? { classLabel: c, amount: 0 });
+          const books   = CLASS_LABELS.map(c => d.books?.find(b => b.classLabel === c)   ?? { id: uid(), classLabel: c, amount: 0, note: '' });
+          setData({ ...EMPTY, ...d, tuition, books });
         }
         setLoading(false);
       }
@@ -144,12 +151,11 @@ export default function FeeStructurePage() {
     setSaving(true);
     try {
       await setDoc(
-        doc(db, 'schools', profile.schoolId, 'settings', 'feeStructure'),
+        doc(db, 'schools', profile.schoolId, 'config', 'feeStructure'),
         { ...data, updatedAt: serverTimestamp() },
         { merge: true }
       );
-      setDirty(false);
-      setSaved(true);
+      setDirty(false); setSaved(true);
       setTimeout(() => setSaved(false), 2500);
     } catch (e) { console.error(e); }
     finally { setSaving(false); }
@@ -160,799 +166,661 @@ export default function FeeStructurePage() {
     setDirty(true);
   }
 
-  // ── Tuition ───────────────────────────────────────────────────────────────
+  const schedule = data.schedule ?? EMPTY.schedule!;
+
+  function updateSchedule(next: Partial<FeeSchedule>) {
+    setData(d => ({ ...d, schedule: { ...schedule, ...next } }));
+    setDirty(true);
+  }
+
   function updateTuition(idx: number, field: keyof TuitionEntry, val: string | number) {
-    const next = data.tuition.map((t, i) => i === idx ? { ...t, [field]: val } : t);
-    mutate({ tuition: next });
+    mutate({ tuition: data.tuition.map((t, i) => i === idx ? { ...t, [field]: val } : t) });
   }
-
-  // ── Books ─────────────────────────────────────────────────────────────────
   function updateBooks(idx: number, field: keyof BooksEntry, val: string | number) {
-    const next = data.books.map((b, i) => i === idx ? { ...b, [field]: val } : b);
-    mutate({ books: next });
+    mutate({ books: data.books.map((b, i) => i === idx ? { ...b, [field]: val } : b) });
   }
 
-  // ── Transport ─────────────────────────────────────────────────────────────
+  // transport
   function openTrModal(entry?: TransportEntry) {
-    if (entry) {
-      setTrEdit(entry); setTrLabel(entry.label); setTrAmount(String(entry.amount)); setTrTerm(entry.termMode);
-    } else {
-      setTrEdit(null); setTrLabel(''); setTrAmount(''); setTrTerm('monthly');
-    }
+    if (entry) { setTrEdit(entry); setTrLabel(entry.label); setTrAmount(String(entry.amount)); setTrTerm(entry.termMode); }
+    else        { setTrEdit(null);  setTrLabel('');          setTrAmount('');                  setTrTerm('annual'); }
     setTrError(''); setTrModal(true);
   }
-
   function saveTr() {
     if (!trLabel.trim()) { setTrError('Route/Zone name is required.'); return; }
     const amount = parseFloat(trAmount) || 0;
-    if (amount < 0) { setTrError('Amount cannot be negative.'); return; }
-    if (trEdit) {
-      mutate({ transport: data.transport.map(t => t.id === trEdit.id ? { ...t, label: trLabel.trim(), amount, termMode: trTerm } : t) });
-    } else {
-      mutate({ transport: [...data.transport, { id: uid(), label: trLabel.trim(), amount, termMode: trTerm }] });
-    }
+    const entry  = { label: trLabel.trim(), amount, termMode: trTerm };
+    if (trEdit) mutate({ transport: data.transport.map(t => t.id === trEdit.id ? { ...t, ...entry } : t) });
+    else        mutate({ transport: [...data.transport, { id: uid(), ...entry }] });
     setTrModal(false);
   }
+  function deleteTr(id: string) { mutate({ transport: data.transport.filter(t => t.id !== id) }); setDelConfirm(null); }
 
-  function deleteTr(id: string) {
-    mutate({ transport: data.transport.filter(t => t.id !== id) });
-    setDelConfirm(null);
-  }
-
-  // ── Misc ──────────────────────────────────────────────────────────────────
+  // misc
   function openMiscModal(fee?: MiscFee) {
-    if (fee) {
-      setMiscEdit(fee); setMiscName(fee.name); setMiscAmount(String(fee.amount));
-      setMiscApply(fee.applicableTo); setMiscClass(fee.classLabel || '');
-      setMiscFreq(fee.frequency);
-    } else {
-      setMiscEdit(null); setMiscName(''); setMiscAmount('');
-      setMiscApply('all'); setMiscClass(''); setMiscFreq('once');
-    }
+    if (fee) { setMiscEdit(fee); setMiscName(fee.name); setMiscAmount(String(fee.amount)); setMiscApply(fee.applicableTo); setMiscClass(fee.classLabel ?? ''); setMiscFreq(fee.frequency); }
+    else     { setMiscEdit(null); setMiscName(''); setMiscAmount(''); setMiscApply('all'); setMiscClass(''); setMiscFreq('once'); }
     setMiscError(''); setMiscModal(true);
   }
-
   function saveMisc() {
     if (!miscName.trim()) { setMiscError('Fee name is required.'); return; }
-    const amount = parseFloat(miscAmount) || 0;
     const entry: MiscFee = {
-      id: miscEdit?.id || uid(), name: miscName.trim(), amount,
+      id: miscEdit?.id ?? uid(), name: miscName.trim(), amount: parseFloat(miscAmount) || 0,
       applicableTo: miscApply, classLabel: miscApply === 'class' ? miscClass : undefined,
       frequency: miscFreq, isActive: miscEdit?.isActive ?? true,
     };
-    if (miscEdit) {
-      mutate({ misc: data.misc.map(m => m.id === miscEdit.id ? entry : m) });
-    } else {
-      mutate({ misc: [...data.misc, entry] });
-    }
+    if (miscEdit) mutate({ misc: data.misc.map(m => m.id === miscEdit.id ? entry : m) });
+    else          mutate({ misc: [...data.misc, entry] });
     setMiscModal(false);
   }
-
-  function deleteMisc(id: string) {
-    mutate({ misc: data.misc.filter(m => m.id !== id) });
-    setDelConfirm(null);
-  }
-
+  function deleteMisc(id: string) { mutate({ misc: data.misc.filter(m => m.id !== id) }); setDelConfirm(null); }
   function toggleMiscActive(id: string) {
     mutate({ misc: data.misc.map(m => m.id === id ? { ...m, isActive: !m.isActive } : m) });
   }
 
-  // ── Derived totals ─────────────────────────────────────────────────────────
-  const avgTuition   = data.tuition.reduce((s, t) => s + (t.amount || 0), 0) / (data.tuition.length || 1);
-  const maxTransport = Math.max(0, ...data.transport.map(t => t.amount));
-  const activeMisc   = data.misc.filter(m => m.isActive).reduce((s, m) => s + m.amount, 0);
+  // totals
+  const totalTuition   = data.tuition.reduce((s, t) => s + (t.amount || 0), 0);
+  const transportAmts  = data.transport.map(t => t.amount || 0);
+  const transportMin   = transportAmts.length > 0 ? Math.min(...transportAmts) : 0;
+  const transportMax   = transportAmts.length > 0 ? Math.max(...transportAmts) : 0;
+  const transportRange = transportAmts.length === 0 ? '—'
+    : transportAmts.length === 1 ? fmt(transportAmts[0])
+    : `${fmt(transportMin)} – ${fmt(transportMax)}`;
+  const totalBooks     = data.books.reduce((s, b) => s + (b.amount || 0), 0);
+  const totalMisc      = data.misc.filter(m => m.isActive).reduce((s, m) => s + (m.amount || 0), 0);
 
   if (authLoading || loading) return (
-    <div style={{ display:'flex', flexDirection:'column', alignItems:'center', justifyContent:'center', minHeight:'70vh', gap:'0.75rem' }}>
-      <Loader2 size={22} style={{ animation:'spin 1s linear infinite', color:'#2563EB' }}/>
-      <p style={{ fontFamily:'system-ui', fontSize:'0.7rem', fontWeight:600, letterSpacing:'0.08em', textTransform:'uppercase', color:'#94a3b8' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', height: '60vh', gap: '0.75rem' }}>
+      <Loader2 size={20} style={{ animation: 'spin 1s linear infinite', color: '#2563EB' }} />
+      <p style={{ fontSize: '0.72rem', fontWeight: 600, letterSpacing: '0.08em', textTransform: 'uppercase', color: '#94A3B8', fontFamily: 'system-ui' }}>
         Loading fee structure…
       </p>
     </div>
   );
 
-  // ── Render ─────────────────────────────────────────────────────────────────
   return (
     <>
       <style>{`
-        @import url('https://fonts.googleapis.com/css2?family=DM+Serif+Display:ital@0;1&family=DM+Sans:ital,wght@0,300;0,400;0,500;0,600;0,700;1,400&family=DM+Mono:wght@400;500&display=swap');
+        @import url('https://fonts.googleapis.com/css2?family=Sora:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap');
 
-        .fs *, .fs *::before, .fs *::after { box-sizing: border-box; margin: 0; padding: 0; }
+        .fs, .fs * { box-sizing: border-box; }
         .fs {
-          font-family: 'DM Sans', sans-serif;
-          background: #F9FAFB;
+          font-family: 'Sora', sans-serif;
+          background: #F8F9FB;
           min-height: 100%;
-          color: #111827;
+          color: #0F172A;
         }
 
-        /* ── Top bar ──────────────────────────────────────────────────────── */
-        .fs-topbar {
+        /* ── Page header ──────────────────────────────────────────────── */
+        .fs-header {
           background: #fff;
-          border-bottom: 1px solid #E5E7EB;
-          padding: 0 2rem;
-          height: 56px;
-          display: flex; align-items: center; justify-content: space-between;
-          gap: 1rem; position: sticky; top: 0; z-index: 20;
+          border-bottom: 1px solid #EEF0F4;
+          padding: 1.5rem 2rem;
+          display: flex; align-items: flex-start; justify-content: space-between;
+          gap: 1rem; flex-wrap: wrap;
+          position: sticky; top: 0; z-index: 20;
         }
-        .fs-breadcrumb {
-          display: flex; align-items: center; gap: 0.4rem;
-          font-size: 0.78rem; color: #6B7280;
+        .fs-header-left { display: flex; flex-direction: column; gap: 0.2rem; }
+        .fs-header-crumb {
+          display: flex; align-items: center; gap: 0.35rem;
+          font-size: 0.68rem; font-weight: 500; color: #94A3B8;
+          text-transform: uppercase; letter-spacing: 0.07em;
+          margin-bottom: 0.25rem;
         }
-        .fs-breadcrumb strong { color: #111827; font-weight: 600; }
-        .fs-topbar-actions { display: flex; align-items: center; gap: 0.6rem; }
+        .fs-header-title {
+          font-size: 1.1rem; font-weight: 700; color: #0F172A; letter-spacing: -0.02em;
+        }
+        .fs-header-sub { font-size: 0.72rem; color: #94A3B8; margin-top: 0.1rem; }
+        .fs-school-chip {
+          font-family: 'JetBrains Mono', monospace;
+          font-size: 0.62rem; font-weight: 500;
+          background: #F1F5F9; border: 1px solid #E2E8F0;
+          color: #64748B; padding: 0.2rem 0.6rem; border-radius: 5px;
+          align-self: flex-start; margin-top: 0.1rem;
+        }
 
-        /* ── Hero ─────────────────────────────────────────────────────────── */
-        .fs-hero {
-          background: linear-gradient(135deg, #0F172A 0%, #1E3A5F 60%, #0F172A 100%);
-          padding: 2rem 2rem 0;
-          position: relative; overflow: hidden;
+        /* ── Summary strip ────────────────────────────────────────────── */
+        .fs-strip {
+          background: #fff;
+          border-bottom: 1px solid #EEF0F4;
+          display: flex; overflow-x: auto;
         }
-        .fs-hero::before {
-          content: '';
-          position: absolute; inset: 0;
-          background: radial-gradient(ellipse at 70% 50%, rgba(37,99,235,0.18) 0%, transparent 60%),
-                      radial-gradient(ellipse at 20% 80%, rgba(124,58,237,0.12) 0%, transparent 50%);
-          pointer-events: none;
-        }
-        .fs-hero-inner { position: relative; z-index: 1; }
-        .fs-hero-title {
-          font-family: 'DM Serif Display', serif;
-          font-size: 1.75rem; color: #fff; line-height: 1.1;
-          margin-bottom: 0.35rem;
-        }
-        .fs-hero-sub { font-size: 0.8rem; color: rgba(255,255,255,0.55); margin-bottom: 1.5rem; }
-
-        /* Summary cards row */
-        .fs-summary {
-          display: flex; gap: 0; border-top: 1px solid rgba(255,255,255,0.08);
-          margin: 0 -2rem; overflow-x: auto;
-        }
-        .fs-sum-card {
-          flex: 1; min-width: 150px; padding: 1rem 1.5rem;
-          border-right: 1px solid rgba(255,255,255,0.08);
+        .fs-strip::-webkit-scrollbar { display: none; }
+        .fs-strip-item {
+          flex: 1; min-width: 130px;
+          padding: 1rem 1.5rem;
+          border-right: 1px solid #EEF0F4;
           display: flex; flex-direction: column; gap: 0.2rem;
         }
-        .fs-sum-card:last-child { border-right: none; }
-        .fs-sum-label {
-          font-size: 0.6rem; font-weight: 700; letter-spacing: 0.1em;
-          text-transform: uppercase; color: rgba(255,255,255,0.45);
-          display: flex; align-items: center; gap: 0.4rem;
+        .fs-strip-item:last-child { border-right: none; }
+        .fs-strip-label {
+          font-size: 0.6rem; font-weight: 600; letter-spacing: 0.09em;
+          text-transform: uppercase; color: #94A3B8;
+          display: flex; align-items: center; gap: 0.35rem;
         }
-        .fs-sum-val {
-          font-family: 'DM Mono', monospace;
-          font-size: 1.3rem; font-weight: 500; color: #fff; line-height: 1;
+        .fs-strip-val {
+          font-family: 'JetBrains Mono', monospace;
+          font-size: 1.1rem; font-weight: 600; color: #0F172A; line-height: 1;
         }
-        .fs-sum-sub { font-size: 0.67rem; color: rgba(255,255,255,0.35); }
+        .fs-strip-sub { font-size: 0.62rem; color: #CBD5E1; }
 
-        /* ── Tabs ─────────────────────────────────────────────────────────── */
-        .fs-tabs {
-          background: #fff; border-bottom: 1px solid #E5E7EB;
-          padding: 0 2rem;
-          display: flex; align-items: center; gap: 0;
-          position: sticky; top: 56px; z-index: 15;
+        /* ── Schedule bar ─────────────────────────────────────────────── */
+        .fs-schedule {
+          background: #F8F9FB;
+          border-bottom: 1px solid #EEF0F4;
+          padding: 0.75rem 2rem;
+          display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap;
         }
-        .fs-tab {
+        .fs-schedule-label {
+          font-size: 0.62rem; font-weight: 600; letter-spacing: 0.08em;
+          text-transform: uppercase; color: #94A3B8; white-space: nowrap;
+        }
+
+        /* ── Tab row ──────────────────────────────────────────────────── */
+        .fs-tabs {
+          background: #fff;
+          border-bottom: 1px solid #EEF0F4;
+          padding: 0 2rem;
+          display: flex; gap: 0;
+          position: sticky; top: 97px; z-index: 15;
+        }
+        .fs-tab-btn {
           display: inline-flex; align-items: center; gap: 0.45rem;
-          padding: 0.9rem 1.1rem;
-          font-size: 0.78rem; font-weight: 600;
-          color: #6B7280; cursor: pointer;
+          padding: 0.85rem 1.1rem;
+          font-family: 'Sora', sans-serif;
+          font-size: 0.75rem; font-weight: 600;
+          color: #94A3B8; cursor: pointer;
           border: none; background: none;
           border-bottom: 2px solid transparent;
-          transition: all 0.15s; font-family: 'DM Sans', sans-serif;
+          transition: all 0.15s;
           margin-bottom: -1px; white-space: nowrap;
         }
-        .fs-tab:hover { color: #111827; }
-        .fs-tab.active { color: var(--tab-color, #2563EB); border-bottom-color: var(--tab-color, #2563EB); }
-        .fs-tab-dot {
-          width: 7px; height: 7px; border-radius: 50%;
-          background: var(--tab-color, #2563EB); opacity: 0.45;
+        .fs-tab-btn:hover { color: #475569; }
+        .fs-tab-btn.on { color: var(--ac); border-bottom-color: var(--ac); }
+        .fs-tab-pip {
+          width: 6px; height: 6px; border-radius: 50%;
+          background: var(--ac); opacity: 0.4;
           transition: opacity 0.15s;
         }
-        .fs-tab.active .fs-tab-dot { opacity: 1; }
+        .fs-tab-btn.on .fs-tab-pip { opacity: 1; }
 
-        /* ── Body ─────────────────────────────────────────────────────────── */
-        .fs-body { padding: 1.75rem 2rem; max-width: 1100px; }
+        /* ── Body ─────────────────────────────────────────────────────── */
+        .fs-body { padding: 1.75rem 2rem; max-width: 1060px; }
 
-        /* ── Section header ───────────────────────────────────────────────── */
-        .fs-section-head {
+        /* ── Section heading ──────────────────────────────────────────── */
+        .fs-sec-head {
           display: flex; align-items: flex-end; justify-content: space-between;
-          flex-wrap: wrap; gap: 1rem; margin-bottom: 1.5rem;
+          gap: 1rem; flex-wrap: wrap; margin-bottom: 1.25rem;
         }
-        .fs-section-title {
-          font-family: 'DM Serif Display', serif;
-          font-size: 1.25rem; color: #111827; line-height: 1;
-        }
-        .fs-section-sub { font-size: 0.72rem; color: #9CA3AF; margin-top: 0.25rem; }
+        .fs-sec-title { font-size: 0.92rem; font-weight: 700; color: #0F172A; }
+        .fs-sec-sub   { font-size: 0.7rem; color: #94A3B8; margin-top: 0.15rem; }
 
-        /* ── Buttons ──────────────────────────────────────────────────────── */
+        /* ── Buttons ──────────────────────────────────────────────────── */
         .fs-btn {
           display: inline-flex; align-items: center; gap: 0.4rem;
-          padding: 0 1rem; height: 36px; border-radius: 8px;
-          font-family: 'DM Sans', sans-serif; font-size: 0.78rem; font-weight: 600;
+          padding: 0 1rem; height: 34px; border-radius: 7px;
+          font-family: 'Sora', sans-serif; font-size: 0.75rem; font-weight: 600;
           cursor: pointer; border: none; transition: all 0.14s; white-space: nowrap;
         }
-        .fs-btn-dark { background: #111827; color: #fff; box-shadow: 0 1px 4px rgba(17,24,39,0.2); }
-        .fs-btn-dark:hover:not(:disabled) { background: #1F2937; }
+        .fs-btn-dark { background: #0F172A; color: #fff; box-shadow: 0 1px 3px rgba(15,23,42,0.18); }
+        .fs-btn-dark:hover:not(:disabled) { background: #1E293B; }
         .fs-btn-dark:disabled { opacity: 0.45; cursor: not-allowed; }
-        .fs-btn-outline { background: #fff; border: 1px solid #E5E7EB !important; color: #374151; }
-        .fs-btn-outline:hover { border-color: #D1D5DB !important; color: #111827; }
+        .fs-btn-ghost { background: transparent; border: 1px solid #E2E8F0 !important; color: #475569; }
+        .fs-btn-ghost:hover { border-color: #CBD5E1 !important; color: #0F172A; }
         .fs-btn-success { background: #059669; color: #fff; }
-        .fs-btn-success:hover { background: #047857; }
-        .fs-btn-sm { height: 30px; padding: 0 0.75rem; font-size: 0.72rem; }
+        .fs-btn-success:hover:not(:disabled) { background: #047857; }
+        .fs-btn-sm { height: 28px; padding: 0 0.65rem; font-size: 0.68rem; }
+        .fs-icon-btn {
+          width: 28px; height: 28px; border-radius: 6px;
+          border: none; background: transparent; cursor: pointer;
+          display: flex; align-items: center; justify-content: center;
+          color: #CBD5E1; transition: all 0.12s;
+        }
+        .fs-icon-btn:hover { background: #F1F5F9; color: #475569; }
+        .fs-icon-btn.del:hover { background: #FEF2F2; color: #DC2626; }
 
-        /* ── TUITION TABLE ────────────────────────────────────────────────── */
-        .fs-tbl-wrap {
-          background: #fff; border: 1px solid #E5E7EB; border-radius: 14px;
+        /* ── Table ────────────────────────────────────────────────────── */
+        .fs-card {
+          background: #fff; border: 1px solid #EEF0F4; border-radius: 12px;
           overflow: hidden;
         }
         .fs-tbl { width: 100%; border-collapse: collapse; }
-        .fs-tbl thead tr { background: #F9FAFB; border-bottom: 1px solid #F3F4F6; }
+        .fs-tbl thead tr { background: #F8F9FB; }
         .fs-tbl th {
-          padding: 0.65rem 1.1rem;
-          font-size: 0.62rem; font-weight: 700; letter-spacing: 0.09em;
-          text-transform: uppercase; color: #9CA3AF; text-align: left; white-space: nowrap;
+          padding: 0.6rem 1rem;
+          font-size: 0.6rem; font-weight: 700; letter-spacing: 0.09em;
+          text-transform: uppercase; color: #94A3B8; text-align: left;
+          border-bottom: 1px solid #EEF0F4;
         }
         .fs-tbl td {
-          padding: 0.65rem 1.1rem;
-          font-size: 0.83rem; color: #374151;
-          border-bottom: 1px solid #F9FAFB;
+          padding: 0.7rem 1rem;
+          font-size: 0.82rem; color: #374151;
+          border-bottom: 1px solid #F8F9FB;
           vertical-align: middle;
         }
         .fs-tbl tbody tr:last-child td { border-bottom: none; }
-        .fs-tbl tbody tr:hover td { background: #FAFAFA; }
+        .fs-tbl tbody tr:hover td { background: #FAFBFC; }
 
-        .fs-class-chip {
+        /* class chip */
+        .fs-chip {
           display: inline-flex; align-items: center; justify-content: center;
-          width: 34px; height: 34px; border-radius: 9px;
-          font-family: 'DM Mono', monospace; font-size: 0.82rem; font-weight: 500;
-          background: #F3F4F6; color: #374151; flex-shrink: 0;
+          width: 32px; height: 32px; border-radius: 8px;
+          font-family: 'JetBrains Mono', monospace;
+          font-size: 0.78rem; font-weight: 600;
+          background: #F1F5F9; color: #475569; flex-shrink: 0;
         }
+        .fs-chip-green { background: #F0FDF4; color: #16A34A; }
 
-        /* inline editable amount */
-        .fs-amount-wrap { display: flex; align-items: center; gap: 0; }
-        .fs-rupee-prefix {
+        /* amount input */
+        .fs-amt-wrap { display: flex; align-items: center; }
+        .fs-amt-prefix {
           display: flex; align-items: center; justify-content: center;
-          height: 36px; width: 32px; border: 1px solid #E5E7EB; border-right: none;
-          border-radius: 8px 0 0 8px; background: #F9FAFB; color: #9CA3AF;
-          flex-shrink: 0;
+          height: 34px; width: 30px;
+          border: 1px solid #E2E8F0; border-right: none;
+          border-radius: 7px 0 0 7px;
+          background: #F8F9FB; color: #94A3B8; flex-shrink: 0;
         }
-        .fs-amount-input {
-          width: 120px; height: 36px;
-          border: 1px solid #E5E7EB; border-radius: 0 8px 8px 0;
-          background: #fff; padding: 0 0.75rem;
-          font-family: 'DM Mono', monospace; font-size: 0.88rem; font-weight: 500;
-          color: #111827; outline: none; transition: border-color 0.14s;
+        .fs-amt-input {
+          width: 110px; height: 34px;
+          border: 1px solid #E2E8F0; border-radius: 0 7px 7px 0;
+          background: #fff; padding: 0 0.65rem;
+          font-family: 'JetBrains Mono', monospace;
+          font-size: 0.85rem; font-weight: 500; color: #0F172A;
+          outline: none; transition: border-color 0.14s;
         }
-        .fs-amount-input:focus { border-color: #2563EB; box-shadow: 0 0 0 3px rgba(37,99,235,0.1); z-index:1; position:relative; }
-        .fs-amount-input::placeholder { color: #D1D5DB; }
+        .fs-amt-input:focus { border-color: #2563EB; box-shadow: 0 0 0 3px rgba(37,99,235,0.08); z-index: 1; position: relative; }
+        .fs-amt-input::placeholder { color: #E2E8F0; }
 
-        /* term select */
         .fs-select {
-          height: 36px; padding: 0 0.75rem;
-          border: 1px solid #E5E7EB; border-radius: 8px;
-          background: #fff; font-family: 'DM Sans', sans-serif;
-          font-size: 0.78rem; font-weight: 500; color: #374151;
+          height: 34px; padding: 0 0.65rem;
+          border: 1px solid #E2E8F0; border-radius: 7px;
+          background: #fff; font-family: 'Sora', sans-serif;
+          font-size: 0.75rem; font-weight: 500; color: #374151;
           outline: none; cursor: pointer; transition: border-color 0.14s;
         }
         .fs-select:focus { border-color: #2563EB; }
 
-        /* ── TRANSPORT CARDS ──────────────────────────────────────────────── */
+        .fs-note-input {
+          width: 180px; height: 34px;
+          border: 1px solid #E2E8F0; border-radius: 7px;
+          background: #fff; padding: 0 0.65rem;
+          font-family: 'Sora', sans-serif; font-size: 0.75rem; color: #374151;
+          outline: none; transition: border-color 0.14s;
+        }
+        .fs-note-input::placeholder { color: #CBD5E1; }
+        .fs-note-input:focus { border-color: #2563EB; }
+
+        /* ── Pill ─────────────────────────────────────────────────────── */
+        .fs-pill {
+          display: inline-flex; align-items: center; gap: 0.2rem;
+          padding: 0.12rem 0.5rem; border-radius: 99px;
+          font-size: 0.6rem; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase;
+        }
+        .pill-blue   { background: #EFF6FF; color: #2563EB; }
+        .pill-green  { background: #F0FDF4; color: #16A34A; }
+        .pill-amber  { background: #FFFBEB; color: #D97706; }
+        .pill-purple { background: #F5F3FF; color: #7C3AED; }
+        .pill-gray   { background: #F1F5F9; color: #64748B; }
+        .pill-red    { background: #FEF2F2; color: #DC2626; }
+
+        /* ── Transport grid ───────────────────────────────────────────── */
         .fs-tr-grid {
+          display: grid;
+          grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+          gap: 0.85rem;
+        }
+        .fs-tr-card {
+          background: #fff; border: 1px solid #EEF0F4; border-radius: 12px;
+          padding: 1.1rem; display: flex; flex-direction: column; gap: 0.75rem;
+          transition: all 0.15s; animation: fsUp 0.22s ease both;
+        }
+        .fs-tr-card:hover { border-color: #E2E8F0; box-shadow: 0 4px 14px rgba(15,23,42,0.06); transform: translateY(-1px); }
+        .fs-tr-card-top { display: flex; align-items: flex-start; justify-content: space-between; }
+        .fs-tr-icon {
+          width: 36px; height: 36px; border-radius: 9px;
+          background: #FFFBEB; color: #D97706;
+          display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+        }
+        .fs-tr-label  { font-size: 0.88rem; font-weight: 700; color: #0F172A; }
+        .fs-tr-amount { font-family: 'JetBrains Mono', monospace; font-size: 1.35rem; font-weight: 600; color: #0F172A; line-height: 1; }
+        .fs-tr-cycle  { font-size: 0.62rem; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: #94A3B8; }
+
+        /* add card */
+        .fs-add-card {
+          border: 1.5px dashed #E2E8F0; border-radius: 12px; min-height: 120px;
+          display: flex; flex-direction: column; align-items: center; justify-content: center;
+          gap: 0.45rem; cursor: pointer; background: transparent; width: 100%;
+          font-family: 'Sora', sans-serif; font-size: 0.72rem; font-weight: 600;
+          color: #CBD5E1; transition: all 0.15s;
+        }
+        .fs-add-card:hover { border-color: #FCD34D; color: #D97706; background: #FFFBEB; }
+        .fs-add-ring {
+          width: 30px; height: 30px; border-radius: 99px;
+          border: 1.5px dashed currentColor;
+          display: flex; align-items: center; justify-content: center; transition: transform 0.15s;
+        }
+        .fs-add-card:hover .fs-add-ring { transform: scale(1.1); }
+        .fs-misc-add-card:hover { border-color: #C4B5FD; color: #7C3AED; background: #FAF5FF; }
+
+        /* ── Misc grid ────────────────────────────────────────────────── */
+        .fs-misc-grid {
           display: grid;
           grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
           gap: 0.85rem;
         }
-        .fs-tr-card {
-          background: #fff; border: 1px solid #E5E7EB; border-radius: 14px;
-          padding: 1.25rem; display: flex; flex-direction: column; gap: 0.75rem;
-          transition: all 0.15s; animation: fsUp 0.2s ease both;
-          position: relative;
-        }
-        @keyframes fsUp { from{opacity:0;transform:translateY(6px)} to{opacity:1;transform:none} }
-        .fs-tr-card:hover { border-color: #D1D5DB; box-shadow: 0 4px 16px rgba(17,24,39,0.07); }
-        .fs-tr-card-top { display: flex; align-items: flex-start; justify-content: space-between; }
-        .fs-tr-icon {
-          width: 38px; height: 38px; border-radius: 10px;
-          background: #FEF3C7; color: #D97706;
-          display: flex; align-items: center; justify-content: center; flex-shrink: 0;
-        }
-        .fs-tr-actions { display: flex; gap: 0.25rem; }
-        .fs-icon-btn {
-          width: 28px; height: 28px; border-radius: 7px;
-          background: transparent; border: none;
-          display: flex; align-items: center; justify-content: center;
-          cursor: pointer; color: #D1D5DB; transition: all 0.12s;
-        }
-        .fs-icon-btn:hover { background: #F3F4F6; color: #374151; }
-        .fs-icon-btn.danger:hover { background: #FEF2F2; color: #DC2626; }
-        .fs-tr-label { font-size: 0.9rem; font-weight: 700; color: #111827; }
-        .fs-tr-amount {
-          font-family: 'DM Mono', monospace; font-size: 1.5rem; font-weight: 500;
-          color: #111827; line-height: 1;
-        }
-        .fs-tr-term {
-          font-size: 0.65rem; font-weight: 600; letter-spacing: 0.06em;
-          text-transform: uppercase; color: #9CA3AF;
-        }
-        .fs-tr-add {
-          border: 1.5px dashed #E5E7EB; border-radius: 14px; min-height: 130px;
-          display: flex; flex-direction: column; align-items: center; justify-content: center;
-          gap: 0.4rem; cursor: pointer; background: transparent; width: 100%;
-          font-family: 'DM Sans', sans-serif; font-size: 0.75rem; font-weight: 600;
-          color: #D1D5DB; transition: all 0.15s;
-        }
-        .fs-tr-add:hover { border-color: #FCD34D; color: #D97706; background: #FFFBEB; }
-        .fs-tr-add-ring {
-          width: 32px; height: 32px; border-radius: 99px;
-          border: 1.5px dashed currentColor;
-          display: flex; align-items: center; justify-content: center;
-          transition: transform 0.15s;
-        }
-        .fs-tr-add:hover .fs-tr-add-ring { transform: scale(1.1); }
-
-        /* ── MISC CARDS ───────────────────────────────────────────────────── */
-        .fs-misc-grid {
-          display: grid;
-          grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-          gap: 0.85rem;
-        }
         .fs-misc-card {
-          background: #fff; border: 1px solid #E5E7EB; border-radius: 14px;
-          overflow: hidden; transition: all 0.15s; animation: fsUp 0.2s ease both;
+          background: #fff; border: 1px solid #EEF0F4; border-radius: 12px;
+          overflow: hidden; transition: all 0.15s; animation: fsUp 0.22s ease both;
         }
-        .fs-misc-card:hover { border-color: #D1D5DB; box-shadow: 0 4px 14px rgba(17,24,39,0.06); }
-        .fs-misc-card.inactive { opacity: 0.5; }
-        .fs-misc-card-body { padding: 1.1rem 1.25rem; }
-        .fs-misc-card-top { display: flex; align-items: flex-start; justify-content: space-between; margin-bottom: 0.85rem; }
+        .fs-misc-card:hover { border-color: #E2E8F0; box-shadow: 0 4px 12px rgba(15,23,42,0.06); }
+        .fs-misc-card.off { opacity: 0.5; }
+        .fs-misc-body { padding: 1rem 1.1rem; }
+        .fs-misc-head { display: flex; align-items: flex-start; justify-content: space-between; margin-bottom: 0.75rem; }
         .fs-misc-icon {
-          width: 36px; height: 36px; border-radius: 9px;
-          background: #F3E8FF; color: #7C3AED;
-          display: flex; align-items: center; justify-content: center; flex-shrink: 0;
-        }
-        .fs-misc-name { font-size: 0.88rem; font-weight: 700; color: #111827; }
-        .fs-misc-amount {
-          font-family: 'DM Mono', monospace; font-size: 1.35rem; font-weight: 500;
-          color: #111827; line-height: 1; margin-bottom: 0.35rem;
-        }
-        .fs-misc-meta { display: flex; gap: 0.4rem; flex-wrap: wrap; }
-        .fs-pill {
-          display: inline-flex; align-items: center; gap: 0.25rem;
-          padding: 0.12rem 0.5rem; border-radius: 99px;
-          font-size: 0.62rem; font-weight: 700; letter-spacing: 0.04em;
-          text-transform: uppercase;
-        }
-        .fs-pill-blue   { background: #EFF6FF; color: #2563EB; }
-        .fs-pill-green  { background: #F0FDF4; color: #16A34A; }
-        .fs-pill-amber  { background: #FFFBEB; color: #D97706; }
-        .fs-pill-purple { background: #F3E8FF; color: #7C3AED; }
-        .fs-pill-gray   { background: #F3F4F6; color: #6B7280; }
-        .fs-pill-red    { background: #FEF2F2; color: #DC2626; }
-
-        .fs-misc-footer {
-          border-top: 1px solid #F9FAFB;
-          padding: 0.6rem 1.25rem;
-          display: flex; align-items: center; justify-content: space-between;
-          background: #FAFAFA;
-        }
-        .fs-misc-add {
-          border: 1.5px dashed #E5E7EB; border-radius: 14px; min-height: 120px;
-          display: flex; flex-direction: column; align-items: center; justify-content: center;
-          gap: 0.4rem; cursor: pointer; background: transparent; width: 100%;
-          font-family: 'DM Sans', sans-serif; font-size: 0.75rem; font-weight: 600;
-          color: #D1D5DB; transition: all 0.15s;
-        }
-        .fs-misc-add:hover { border-color: #C4B5FD; color: #7C3AED; background: #FAF5FF; }
-        .fs-misc-add-ring {
-          width: 32px; height: 32px; border-radius: 99px;
-          border: 1.5px dashed currentColor;
-          display: flex; align-items: center; justify-content: center; transition: transform 0.15s;
-        }
-        .fs-misc-add:hover .fs-misc-add-ring { transform: scale(1.1); }
-
-        /* ── Empty state ──────────────────────────────────────────────────── */
-        .fs-empty {
-          padding: 4rem 2rem;
-          display: flex; flex-direction: column; align-items: center; gap: 0.75rem; text-align: center;
-        }
-        .fs-empty-icon {
-          width: 52px; height: 52px; border-radius: 14px;
-          border: 1.5px dashed #E5E7EB;
-          display: flex; align-items: center; justify-content: center; color: #D1D5DB;
-        }
-        .fs-empty h3 { font-size: 0.9rem; font-weight: 600; color: #6B7280; }
-        .fs-empty p  { font-size: 0.75rem; color: #9CA3AF; }
-
-        /* ── MODALS ───────────────────────────────────────────────────────── */
-        .fs-overlay {
-          position: fixed; inset: 0; z-index: 100;
-          background: rgba(17,24,39,0.5); backdrop-filter: blur(5px);
-          display: flex; align-items: center; justify-content: center; padding: 1rem;
-          animation: fsFade 0.15s ease;
-        }
-        @keyframes fsFade { from{opacity:0} to{opacity:1} }
-        .fs-modal {
-          background: #fff; border: 1px solid #E5E7EB; border-radius: 18px;
-          padding: 1.85rem; width: 100%; max-width: 440px;
-          box-shadow: 0 28px 72px rgba(17,24,39,0.18);
-          animation: fsSlide 0.22s cubic-bezier(0.34,1.5,0.64,1);
-        }
-        @keyframes fsSlide {
-          from{opacity:0;transform:translateY(16px) scale(0.96)}
-          to{opacity:1;transform:none}
-        }
-        .fs-modal-head {
-          display: flex; justify-content: space-between; align-items: flex-start;
-          margin-bottom: 1.5rem;
-        }
-        .fs-modal-head h2 {
-          font-family: 'DM Serif Display', serif;
-          font-size: 1.2rem; color: #111827; line-height: 1.2;
-        }
-        .fs-modal-head p { font-size: 0.73rem; color: #9CA3AF; margin-top: 2px; }
-        .fs-modal-close {
-          width: 30px; height: 30px; border-radius: 8px;
-          border: 1px solid #E5E7EB; background: #F9FAFB;
-          cursor: pointer; display: flex; align-items: center; justify-content: center;
-          color: #6B7280; transition: all 0.12s; flex-shrink: 0;
-        }
-        .fs-modal-close:hover { background: #F3F4F6; color: #111827; }
-
-        .fs-field { margin-bottom: 1.1rem; }
-        .fs-label {
-          display: block; font-size: 0.62rem; font-weight: 700;
-          letter-spacing: 0.09em; text-transform: uppercase;
-          color: #6B7280; margin-bottom: 0.42rem;
-        }
-        .fs-input-wrap { position: relative; }
-        .fs-input-icon {
-          position: absolute; left: 10px; top: 50%; transform: translateY(-50%);
-          color: #D1D5DB; pointer-events: none;
-        }
-        .fs-input, .fs-mselect {
-          width: 100%; height: 40px;
-          background: #F9FAFB; border: 1px solid #E5E7EB; border-radius: 9px;
-          font-family: 'DM Sans', sans-serif; font-size: 0.88rem; color: #111827;
-          outline: none; transition: border-color 0.14s, box-shadow 0.14s;
-        }
-        .fs-input { padding: 0 0.9rem; }
-        .fs-input.pl { padding-left: 2.2rem; }
-        .fs-mselect { padding: 0 0.9rem; cursor: pointer; }
-        .fs-input::placeholder { color: #D1D5DB; }
-        .fs-input:focus, .fs-mselect:focus {
-          border-color: #2563EB; box-shadow: 0 0 0 3px rgba(37,99,235,0.1); background: #fff;
-        }
-        .fs-hint { font-size: 0.68rem; color: #9CA3AF; margin-top: 0.3rem; }
-
-        .fs-radio-group { display: flex; gap: 0.5rem; flex-wrap: wrap; }
-        .fs-radio-opt {
-          display: flex; align-items: center; gap: 0.4rem;
-          padding: 0.45rem 0.85rem; border-radius: 8px;
-          border: 1.5px solid #E5E7EB; cursor: pointer;
-          font-size: 0.78rem; font-weight: 500; color: #374151;
-          transition: all 0.12s; background: #fff; white-space: nowrap;
-        }
-        .fs-radio-opt:hover { border-color: #D1D5DB; }
-        .fs-radio-opt.sel { border-color: #2563EB; background: #EFF6FF; color: #2563EB; }
-        .fs-radio-dot {
-          width: 7px; height: 7px; border-radius: 50%;
-          border: 1.5px solid currentColor; flex-shrink: 0;
+          width: 34px; height: 34px; border-radius: 8px;
+          background: #F5F3FF; color: #7C3AED;
           display: flex; align-items: center; justify-content: center;
         }
-        .fs-radio-opt.sel .fs-radio-dot::after {
-          content: ''; width: 3px; height: 3px; border-radius: 50%;
-          background: currentColor;
+        .fs-misc-name   { font-size: 0.85rem; font-weight: 700; color: #0F172A; }
+        .fs-misc-amount { font-family: 'JetBrains Mono', monospace; font-size: 1.25rem; font-weight: 600; color: #0F172A; line-height: 1; margin-bottom: 0.4rem; }
+        .fs-misc-meta   { display: flex; gap: 0.35rem; flex-wrap: wrap; }
+        .fs-misc-foot {
+          border-top: 1px solid #F8F9FB; background: #FAFBFC;
+          padding: 0.55rem 1.1rem;
+          display: flex; align-items: center; justify-content: space-between;
         }
+        .fs-misc-status { font-size: 0.65rem; font-weight: 700; }
+        .fs-misc-status.on  { color: #16A34A; }
+        .fs-misc-status.off { color: #94A3B8; }
 
-        .fs-error {
-          display: flex; align-items: center; gap: 0.4rem;
-          padding: 0.65rem 0.85rem; border-radius: 9px;
-          background: #FEF2F2; border: 1px solid #FECACA;
-          color: #DC2626; font-size: 0.75rem; font-weight: 500; margin-bottom: 1rem;
-        }
-
-        .fs-modal-actions { display: flex; gap: 0.5rem; margin-top: 1.6rem; }
-        .fs-modal-cancel {
-          flex: 1; height: 40px; border-radius: 9px;
-          border: 1px solid #E5E7EB; background: #fff; color: #6B7280;
-          font-family: 'DM Sans', sans-serif; font-size: 0.83rem; font-weight: 600;
-          cursor: pointer; transition: all 0.12s;
-        }
-        .fs-modal-cancel:hover { border-color: #D1D5DB; color: #111827; }
-        .fs-modal-confirm {
-          flex: 2; height: 40px; border-radius: 9px; border: none;
-          background: #111827; color: #fff;
-          font-family: 'DM Sans', sans-serif; font-size: 0.83rem; font-weight: 600;
-          cursor: pointer; transition: all 0.12s;
-          box-shadow: 0 1px 4px rgba(17,24,39,0.2);
-        }
-        .fs-modal-confirm:hover:not(:disabled) { background: #1F2937; }
-        .fs-modal-confirm:disabled { opacity: 0.45; cursor: not-allowed; }
-        .fs-modal-confirm-danger {
-          flex: 2; height: 40px; border-radius: 9px; border: none;
-          background: #DC2626; color: #fff;
-          font-family: 'DM Sans', sans-serif; font-size: 0.83rem; font-weight: 600;
-          cursor: pointer; transition: all 0.12s;
-        }
-        .fs-modal-confirm-danger:hover:not(:disabled) { background: #B91C1C; }
-        .fs-modal-confirm-danger:disabled { opacity: 0.45; cursor: not-allowed; }
-
-        /* save button states */
-        @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.6} }
-        .fs-saving { animation: pulse 1s ease infinite; }
-
-        /* toggle switch */
+        /* toggle */
         .fs-toggle {
-          width: 32px; height: 18px; border-radius: 99px;
-          border: none; cursor: pointer; position: relative;
-          transition: background 0.2s; flex-shrink: 0;
+          width: 30px; height: 17px; border-radius: 99px; border: none;
+          cursor: pointer; position: relative; transition: background 0.2s; flex-shrink: 0;
         }
         .fs-toggle::after {
           content: ''; position: absolute;
-          width: 12px; height: 12px; border-radius: 50%;
+          width: 11px; height: 11px; border-radius: 50%;
           background: #fff; top: 3px; transition: left 0.2s;
         }
         .fs-toggle.on  { background: #2563EB; }
         .fs-toggle.off { background: #D1D5DB; }
-        .fs-toggle.on::after  { left: 17px; }
-        .fs-toggle.off::after { left: 3px; }
+        .fs-toggle.on::after  { left: 16px; }
+        .fs-toggle.off::after { left: 3px;  }
 
-        /* save bar */
+        /* ── Empty state ──────────────────────────────────────────────── */
+        .fs-empty {
+          padding: 3.5rem 2rem;
+          display: flex; flex-direction: column; align-items: center; gap: 0.65rem; text-align: center;
+        }
+        .fs-empty-icon {
+          width: 48px; height: 48px; border-radius: 12px;
+          border: 1.5px dashed #E2E8F0;
+          display: flex; align-items: center; justify-content: center; color: #CBD5E1;
+        }
+        .fs-empty h3 { font-size: 0.85rem; font-weight: 700; color: #475569; }
+        .fs-empty p  { font-size: 0.72rem; color: #94A3B8; }
+
+        /* ── Save bar ─────────────────────────────────────────────────── */
         .fs-save-bar {
           position: fixed; bottom: 1.5rem; left: 50%; transform: translateX(-50%);
-          background: #111827; color: #fff; border-radius: 99px;
-          padding: 0.65rem 1.5rem; display: flex; align-items: center; gap: 1rem;
-          box-shadow: 0 8px 32px rgba(17,24,39,0.28);
-          font-size: 0.8rem; font-weight: 500; z-index: 50;
-          animation: fsUp 0.25s cubic-bezier(0.34,1.5,0.64,1);
-          white-space: nowrap;
+          background: #0F172A; border-radius: 99px;
+          padding: 0.6rem 1.25rem;
+          display: flex; align-items: center; gap: 1rem;
+          box-shadow: 0 8px 32px rgba(15,23,42,0.25);
+          font-family: 'Sora', sans-serif; font-size: 0.78rem; font-weight: 500; color: #fff;
+          z-index: 50; animation: fsUp 0.22s cubic-bezier(0.34,1.5,0.64,1); white-space: nowrap;
         }
-        .fs-save-bar-dot {
-          width: 7px; height: 7px; border-radius: 50%;
-          background: #FBBF24; flex-shrink: 0;
+        .fs-save-dot { width: 6px; height: 6px; border-radius: 50%; background: #FBBF24; flex-shrink: 0; }
+
+        /* ── Modals ───────────────────────────────────────────────────── */
+        .fs-overlay {
+          position: fixed; inset: 0; z-index: 100;
+          background: rgba(15,23,42,0.45); backdrop-filter: blur(4px);
+          display: flex; align-items: center; justify-content: center; padding: 1rem;
+          animation: fsFade 0.15s ease;
         }
+        @keyframes fsFade { from { opacity: 0; } to { opacity: 1; } }
+        .fs-modal {
+          background: #fff; border: 1px solid #EEF0F4; border-radius: 16px;
+          padding: 1.75rem; width: 100%; max-width: 420px;
+          box-shadow: 0 24px 64px rgba(15,23,42,0.16);
+          animation: fsSlide 0.2s cubic-bezier(0.34, 1.5, 0.64, 1);
+        }
+        @keyframes fsSlide {
+          from { opacity: 0; transform: translateY(12px) scale(0.97); }
+          to   { opacity: 1; transform: none; }
+        }
+        .fs-modal-head {
+          display: flex; justify-content: space-between; align-items: flex-start;
+          margin-bottom: 1.4rem;
+        }
+        .fs-modal-title { font-size: 1rem; font-weight: 700; color: #0F172A; line-height: 1.2; }
+        .fs-modal-sub   { font-size: 0.7rem; color: #94A3B8; margin-top: 0.2rem; }
+        .fs-modal-x {
+          width: 28px; height: 28px; border-radius: 7px;
+          border: 1px solid #EEF0F4; background: #F8F9FB;
+          cursor: pointer; display: flex; align-items: center; justify-content: center;
+          color: #64748B; transition: all 0.12s; flex-shrink: 0;
+        }
+        .fs-modal-x:hover { background: #F1F5F9; color: #0F172A; }
+
+        .fs-field { margin-bottom: 1rem; }
+        .fs-label {
+          display: block; font-size: 0.6rem; font-weight: 700;
+          letter-spacing: 0.09em; text-transform: uppercase;
+          color: #64748B; margin-bottom: 0.4rem;
+        }
+        .fs-minput {
+          width: 100%; height: 38px;
+          background: #F8F9FB; border: 1px solid #E2E8F0; border-radius: 8px;
+          font-family: 'Sora', sans-serif; font-size: 0.85rem; color: #0F172A;
+          padding: 0 0.85rem; outline: none; transition: border-color 0.14s;
+        }
+        .fs-minput::placeholder { color: #CBD5E1; }
+        .fs-minput:focus { border-color: #2563EB; box-shadow: 0 0 0 3px rgba(37,99,235,0.08); background: #fff; }
+        .fs-minput-icon { padding-left: 2rem; }
+        .fs-minput-wrap { position: relative; }
+        .fs-minput-wrap svg { position: absolute; left: 0.65rem; top: 50%; transform: translateY(-50%); color: #CBD5E1; pointer-events: none; }
+
+        .fs-mselect {
+          width: 100%; height: 38px;
+          background: #F8F9FB; border: 1px solid #E2E8F0; border-radius: 8px;
+          font-family: 'Sora', sans-serif; font-size: 0.85rem; color: #0F172A;
+          padding: 0 0.85rem; outline: none; cursor: pointer; transition: border-color 0.14s;
+        }
+        .fs-mselect:focus { border-color: #2563EB; box-shadow: 0 0 0 3px rgba(37,99,235,0.08); }
+
+        .fs-radio-row { display: flex; gap: 0.4rem; flex-wrap: wrap; }
+        .fs-radio {
+          display: flex; align-items: center; gap: 0.35rem;
+          padding: 0.4rem 0.75rem; border-radius: 7px;
+          border: 1.5px solid #E2E8F0; cursor: pointer;
+          font-family: 'Sora', sans-serif; font-size: 0.75rem; font-weight: 500; color: #475569;
+          transition: all 0.12s; background: #fff; white-space: nowrap;
+        }
+        .fs-radio:hover  { border-color: #CBD5E1; }
+        .fs-radio.sel    { border-color: #2563EB; background: #EFF6FF; color: #2563EB; }
+        .fs-radio-dot    { width: 7px; height: 7px; border-radius: 50%; border: 1.5px solid currentColor; flex-shrink: 0; display: flex; align-items: center; justify-content: center; }
+        .fs-radio.sel .fs-radio-dot::after { content: ''; width: 3px; height: 3px; border-radius: 50%; background: currentColor; }
+
+        .fs-merror {
+          display: flex; align-items: center; gap: 0.4rem;
+          padding: 0.6rem 0.8rem; border-radius: 8px;
+          background: #FEF2F2; border: 1px solid #FECACA;
+          color: #DC2626; font-size: 0.72rem; font-weight: 500; margin-bottom: 1rem;
+        }
+        .fs-modal-actions { display: flex; gap: 0.5rem; margin-top: 1.5rem; }
+        .fs-mcancel {
+          flex: 1; height: 38px; border-radius: 8px;
+          border: 1px solid #E2E8F0; background: #fff; color: #64748B;
+          font-family: 'Sora', sans-serif; font-size: 0.8rem; font-weight: 600; cursor: pointer;
+          transition: all 0.12s;
+        }
+        .fs-mcancel:hover { border-color: #CBD5E1; color: #0F172A; }
+        .fs-mconfirm {
+          flex: 2; height: 38px; border-radius: 8px; border: none;
+          background: #0F172A; color: #fff;
+          font-family: 'Sora', sans-serif; font-size: 0.8rem; font-weight: 600; cursor: pointer;
+          transition: all 0.12s; box-shadow: 0 1px 3px rgba(15,23,42,0.18);
+        }
+        .fs-mconfirm:hover:not(:disabled) { background: #1E293B; }
+        .fs-mconfirm:disabled { opacity: 0.45; cursor: not-allowed; }
+        .fs-mconfirm-del {
+          flex: 2; height: 38px; border-radius: 8px; border: none;
+          background: #DC2626; color: #fff;
+          font-family: 'Sora', sans-serif; font-size: 0.8rem; font-weight: 600; cursor: pointer;
+          transition: background 0.12s;
+        }
+        .fs-mconfirm-del:hover { background: #B91C1C; }
+
+        /* animations */
+        @keyframes fsUp { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+        @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.6; } }
+        .fs-pulsing { animation: pulse 1s ease infinite; }
 
         @media (max-width: 640px) {
-          .fs-hero-title { font-size: 1.35rem; }
           .fs-body { padding: 1.25rem 1rem; }
-          .fs-topbar { padding: 0 1rem; }
-          .fs-tabs { padding: 0 1rem; }
+          .fs-header, .fs-schedule, .fs-tabs { padding-left: 1rem; padding-right: 1rem; }
         }
       `}</style>
 
       <div className="fs">
 
-        {/* ── Topbar ──────────────────────────────────────────────────────── */}
-        <div className="fs-topbar">
-          <div className="fs-breadcrumb">
-            <IndianRupee size={14}/>
-            <span>Finance</span>
-            <ChevronRight size={12}/>
-            <strong>Fee Structure</strong>
-          </div>
-          <div className="fs-topbar-actions">
-            <span style={{ fontFamily:'DM Mono,monospace', fontSize:'0.62rem', color:'#9CA3AF', background:'#F3F4F6', padding:'0.18rem 0.55rem', borderRadius:'5px' }}>
-              {profile?.schoolId}
-            </span>
-          </div>
-        </div>
-
-        {/* ── Hero ────────────────────────────────────────────────────────── */}
-        <div className="fs-hero">
-          <div className="fs-hero-inner">
-            <div className="fs-hero-title">Fee Structure</div>
-            <div className="fs-hero-sub">Define tuition, transport, books &amp; miscellaneous charges for the academic year</div>
-          </div>
-          <div className="fs-summary">
-            {[
-              { icon:<Layers size={11}/>,   label:'Avg Tuition',   val: fmt(avgTuition),    sub:'per class / month' },
-              { icon:<Bus size={11}/>,       label:'Transport Tiers',val: String(data.transport.length), sub:'routes / zones defined' },
-              { icon:<BookOpen size={11}/>,  label:'Books Fee',     val: fmt(data.books.reduce((s,b)=>s+(b.amount||0),0)/Math.max(data.books.filter(b=>b.amount>0).length,1)), sub:'avg per class' },
-              { icon:<Sparkles size={11}/>,  label:'Misc (active)', val: fmt(activeMisc),    sub:'total active misc' },
-              { icon:<IndianRupee size={11}/>,label:'Misc Items',   val: String(data.misc.filter(m=>m.isActive).length), sub:'fees enabled' },
-            ].map(s => (
-              <div className="fs-sum-card" key={s.label}>
-                <span className="fs-sum-label">{s.icon}{s.label}</span>
-                <span className="fs-sum-val">{s.val}</span>
-                <span className="fs-sum-sub">{s.sub}</span>
-              </div>
-            ))}
+        {/* ── Header ───────────────────────────────────────────────────── */}
+        <div className="fs-header">
+          <div className="fs-header-left">
+            <div className="fs-header-crumb">
+              <IndianRupee size={11}/>
+              Finance
+              <ChevronRight size={10}/>
+              Fee Structure
+            </div>
+            <div className="fs-header-title">Fee Structure</div>
+            <div className="fs-header-sub">Define tuition, transport, books &amp; misc charges for the academic year</div>
+            {profile?.schoolId && <div className="fs-school-chip">{profile.schoolId}</div>}
           </div>
         </div>
 
-        {/* ── Tabs ────────────────────────────────────────────────────────── */}
+        {/* ── Summary strip ─────────────────────────────────────────────── */}
+        <div className="fs-strip">
+          {[
+            { icon: <Layers size={11}/>,       label: 'Total Tuition',          val: fmt(totalTuition),          sub: `across ${CLASS_LABELS.length} classes` },
+            { icon: <Bus size={11}/>,           label: 'Transport Range',        val: transportRange,             sub: `${data.transport.length} route${data.transport.length !== 1 ? 's' : ''} defined` },
+            { icon: <BookOpen size={11}/>,      label: 'Books Total',            val: fmt(totalBooks),            sub: 'all classes combined' },
+            { icon: <Sparkles size={11}/>,      label: 'Misc (active)',          val: fmt(totalMisc),             sub: `${data.misc.filter(m => m.isActive).length} active items` },
+            { icon: <IndianRupee size={11}/>,   label: 'Base Total (excl. transport)', val: fmt(totalTuition + totalBooks + totalMisc), sub: 'transport varies by route' },
+          ].map(s => (
+            <div className="fs-strip-item" key={s.label}>
+              <span className="fs-strip-label">{s.icon} {s.label}</span>
+              <span className="fs-strip-val">{s.val}</span>
+              <span className="fs-strip-sub">{s.sub}</span>
+            </div>
+          ))}
+        </div>
+
+        {/* ── Schedule bar ──────────────────────────────────────────────── */}
+        <div className="fs-schedule">
+          <span className="fs-schedule-label">Payment mode</span>
+          <select className="fs-select" value={schedule.type}
+            onChange={e => updateSchedule({ type: e.target.value as FeeMode })}>
+            <option value="term">Term-based</option>
+            <option value="annual">Annual lump sum</option>
+          </select>
+
+          {schedule.type === 'term' && schedule.terms.map((t, i) => (
+            <div key={i} style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+              <span style={{ fontSize: '0.65rem', fontWeight: 600, color: '#94A3B8', whiteSpace: 'nowrap' }}>{t.name}</span>
+              <input type="date" className="fs-select" value={t.dueDate}
+                onChange={e => {
+                  const copy = [...schedule.terms];
+                  copy[i] = { ...copy[i], dueDate: e.target.value };
+                  updateSchedule({ terms: copy });
+                }} style={{ width: '140px' }}/>
+            </div>
+          ))}
+
+          {schedule.type === 'annual' && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+              <span style={{ fontSize: '0.65rem', fontWeight: 600, color: '#94A3B8' }}>Due date</span>
+              <input type="date" className="fs-select" value={schedule.annualDueDate}
+                onChange={e => updateSchedule({ annualDueDate: e.target.value })} style={{ width: '140px' }}/>
+            </div>
+          )}
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', marginLeft: 'auto' }}>
+            <span style={{ fontSize: '0.65rem', fontWeight: 600, color: '#94A3B8' }}>Last date</span>
+            <input type="date" className="fs-select" value={schedule.finalDueDate}
+              onChange={e => updateSchedule({ finalDueDate: e.target.value })} style={{ width: '140px' }}/>
+          </div>
+        </div>
+
+        {/* ── Tabs ──────────────────────────────────────────────────────── */}
         <div className="fs-tabs">
-          {(['tuition','transport','books','misc'] as FeeCategory[]).map(cat => {
-            const m = CATEGORY_META[cat];
-            return (
-              <button key={cat}
-                className={`fs-tab${activeTab === cat ? ' active' : ''}`}
-                style={{ '--tab-color': m.color } as React.CSSProperties}
-                onClick={() => setActiveTab(cat)}>
-                <span className="fs-tab-dot" style={{ '--tab-color': m.color } as React.CSSProperties}/>
-                {m.label}
-              </button>
-            );
-          })}
+          {TABS.map(t => (
+            <button key={t.id}
+              className={`fs-tab-btn${activeTab === t.id ? ' on' : ''}`}
+              style={{ '--ac': t.accent } as React.CSSProperties}
+              onClick={() => setActiveTab(t.id)}>
+              <span className="fs-tab-pip" style={{ '--ac': t.accent } as React.CSSProperties}/>
+              {t.icon}
+              {t.label}
+            </button>
+          ))}
         </div>
 
-        {/* ── Body ────────────────────────────────────────────────────────── */}
+        {/* ── Body ──────────────────────────────────────────────────────── */}
         <div className="fs-body">
 
-          {/* ════════════════════════ TUITION ════════════════════════════ */}
+          {/* ═══════ TUITION ═══════ */}
           {activeTab === 'tuition' && (
             <>
-              <div className="fs-section-head">
+              <div className="fs-sec-head">
                 <div>
-                  <div className="fs-section-title">Tuition Fee</div>
-                  <div className="fs-section-sub">Set the fee amount and billing cycle per class</div>
+                  <div className="fs-sec-title">Tuition Fee</div>
+                  <div className="fs-sec-sub">Set the annual fee amount per class</div>
                 </div>
               </div>
-              <div className="fs-tbl-wrap">
+              <div className="fs-card">
                 <table className="fs-tbl">
                   <thead>
                     <tr>
                       <th>Class</th>
-                      <th>Fee Amount</th>
-                      <th>Billing Cycle</th>
-                      <th>Annual Equivalent</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {data.tuition.map((t, i) => {
-                      const annual = t.termMode === 'monthly' ? t.amount * 12
-                        : t.termMode === 'quarterly' ? t.amount * 3 : t.amount;
-                      return (
-                        <tr key={t.classLabel}>
-                          <td>
-                            <div style={{ display:'flex', alignItems:'center', gap:'0.75rem' }}>
-                              <span className="fs-class-chip">{t.classLabel}</span>
-                              <div>
-                                <div style={{ fontWeight:600, color:'#111827', fontSize:'0.85rem' }}>Class {t.classLabel}</div>
-                                <div style={{ fontSize:'0.67rem', color:'#9CA3AF' }}>Grade level</div>
-                              </div>
-                            </div>
-                          </td>
-                          <td>
-                            <div className="fs-amount-wrap">
-                              <span className="fs-rupee-prefix"><IndianRupee size={13}/></span>
-                              <input type="number" className="fs-amount-input" min={0}
-                                placeholder="0"
-                                value={t.amount || ''}
-                                onChange={e => updateTuition(i, 'amount', parseFloat(e.target.value) || 0)}/>
-                            </div>
-                          </td>
-                          <td>
-                            <select className="fs-select" value={t.termMode}
-                              onChange={e => updateTuition(i, 'termMode', e.target.value as TuitionEntry['termMode'])}>
-                              {TERM_OPTS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
-                            </select>
-                          </td>
-                          <td>
-                            <span style={{ fontFamily:'DM Mono,monospace', fontSize:'0.85rem', fontWeight:600, color: t.amount > 0 ? '#111827' : '#D1D5DB' }}>
-                              {t.amount > 0 ? fmt(annual) : '—'}
-                            </span>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            </>
-          )}
-
-          {/* ════════════════════════ TRANSPORT ══════════════════════════ */}
-          {activeTab === 'transport' && (
-            <>
-              <div className="fs-section-head">
-                <div>
-                  <div className="fs-section-title">Van / Transport Fee</div>
-                  <div className="fs-section-sub">Define fee tiers by route, zone, or pickup code</div>
-                </div>
-                <button className="fs-btn fs-btn-dark" onClick={() => openTrModal()}>
-                  <Plus size={14}/> Add Route / Zone
-                </button>
-              </div>
-
-              {data.transport.length === 0 ? (
-                <div style={{ background:'#fff', border:'1px solid #E5E7EB', borderRadius:'14px' }}>
-                  <div className="fs-empty">
-                    <div className="fs-empty-icon"><Bus size={20}/></div>
-                    <h3>No transport tiers yet</h3>
-                    <p>Add routes, zones or pickup codes and assign fee amounts</p>
-                    <button className="fs-btn fs-btn-outline" style={{ marginTop:'0.5rem' }} onClick={() => openTrModal()}>
-                      <Plus size={13}/> Add First Route
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <div className="fs-tr-grid">
-                  {data.transport.map((tr, i) => (
-                    <div key={tr.id} className="fs-tr-card" style={{ animationDelay:`${i*30}ms` }}>
-                      <div className="fs-tr-card-top">
-                        <div className="fs-tr-icon"><Bus size={16}/></div>
-                        <div className="fs-tr-actions">
-                          <button className="fs-icon-btn" title="Edit" onClick={() => openTrModal(tr)}><Pencil size={13}/></button>
-                          <button className="fs-icon-btn danger" title="Delete"
-                            onClick={() => setDelConfirm({ type:'transport', id: tr.id, label: tr.label })}>
-                            <Trash2 size={13}/>
-                          </button>
-                        </div>
-                      </div>
-                      <div>
-                        <div className="fs-tr-label">{tr.label}</div>
-                        <div style={{ display:'flex', alignItems:'baseline', gap:'0.3rem', marginTop:'0.5rem' }}>
-                          <div className="fs-tr-amount">{fmt(tr.amount)}</div>
-                        </div>
-                        <div className="fs-tr-term">per {tr.termMode}</div>
-                      </div>
-                      <div style={{ display:'flex', gap:'0.4rem' }}>
-                        <span className="fs-pill fs-pill-amber"><Tag size={9}/> {tr.label}</span>
-                        <span className="fs-pill fs-pill-gray">{tr.termMode}</span>
-                      </div>
-                    </div>
-                  ))}
-                  <button className="fs-tr-add" onClick={() => openTrModal()}>
-                    <div className="fs-tr-add-ring"><Plus size={14}/></div>
-                    Add Route / Zone
-                  </button>
-                </div>
-              )}
-            </>
-          )}
-
-          {/* ════════════════════════ BOOKS ══════════════════════════════ */}
-          {activeTab === 'books' && (
-            <>
-              <div className="fs-section-head">
-                <div>
-                  <div className="fs-section-title">Books Fee</div>
-                  <div className="fs-section-sub">Set book charges per class — collected once per academic year</div>
-                </div>
-              </div>
-              <div className="fs-tbl-wrap">
-                <table className="fs-tbl">
-                  <thead>
-                    <tr>
-                      <th>Class</th>
-                      <th>Books Amount</th>
-                      <th>Note / Remarks</th>
+                      <th>Annual Amount</th>
+                      <th>Collection Mode</th>
                       <th>Status</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {data.books.map((b, i) => (
-                      <tr key={b.classLabel}>
+                    {data.tuition.map((t, i) => (
+                      <tr key={t.classLabel}>
                         <td>
-                          <div style={{ display:'flex', alignItems:'center', gap:'0.75rem' }}>
-                            <span className="fs-class-chip" style={{ background:'#F0FDF4', color:'#16A34A' }}>{b.classLabel}</span>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
+                            <span className="fs-chip">{t.classLabel}</span>
                             <div>
-                              <div style={{ fontWeight:600, color:'#111827', fontSize:'0.85rem' }}>Class {b.classLabel}</div>
-                              <div style={{ fontSize:'0.67rem', color:'#9CA3AF' }}>One-time annual</div>
+                              <div style={{ fontWeight: 600, fontSize: '0.82rem' }}>Class {t.classLabel}</div>
+                              <div style={{ fontSize: '0.65rem', color: '#94A3B8' }}>Grade level</div>
                             </div>
                           </div>
                         </td>
                         <td>
-                          <div className="fs-amount-wrap">
-                            <span className="fs-rupee-prefix" style={{ background:'#F0FDF4', color:'#16A34A' }}><IndianRupee size={13}/></span>
-                            <input type="number" className="fs-amount-input" min={0}
-                              placeholder="0"
-                              style={{ borderLeft:'none' }}
-                              value={b.amount || ''}
-                              onChange={e => updateBooks(i, 'amount', parseFloat(e.target.value) || 0)}/>
+                          <div className="fs-amt-wrap">
+                            <span className="fs-amt-prefix"><IndianRupee size={12}/></span>
+                            <input type="number" className="fs-amt-input" min={0} placeholder="0"
+                              value={t.amount || ''}
+                              onChange={e => updateTuition(i, 'amount', parseFloat(e.target.value) || 0)}/>
                           </div>
                         </td>
                         <td>
-                          <input type="text" className="fs-amount-input"
-                            style={{ width:'180px', borderRadius:'8px', border:'1px solid #E5E7EB', padding:'0 0.75rem', fontSize:'0.8rem', color:'#6B7280' }}
-                            placeholder="e.g. Includes workbooks"
-                            value={b.note}
-                            onChange={e => updateBooks(i, 'note', e.target.value)}/>
+                          <select className="fs-select" value={t.termMode}
+                            onChange={e => updateTuition(i, 'termMode', e.target.value as TuitionEntry['termMode'])}>
+                            {TERM_OPTS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+                          </select>
                         </td>
                         <td>
-                          {b.amount > 0
-                            ? <span className="fs-pill fs-pill-green"><Check size={9}/> Set</span>
-                            : <span className="fs-pill fs-pill-gray">Not set</span>
+                          {t.amount > 0
+                            ? <span className="fs-pill pill-green"><Check size={8}/> Set</span>
+                            : <span className="fs-pill pill-gray">Not set</span>
                           }
                         </td>
                       </tr>
@@ -963,26 +831,139 @@ export default function FeeStructurePage() {
             </>
           )}
 
-          {/* ════════════════════════ MISC ═══════════════════════════════ */}
+          {/* ═══════ TRANSPORT ═══════ */}
+          {activeTab === 'transport' && (
+            <>
+              <div className="fs-sec-head">
+                <div>
+                  <div className="fs-sec-title">Transport Fee</div>
+                  <div className="fs-sec-sub">Define fee tiers by route, zone, or pickup code</div>
+                </div>
+                <button className="fs-btn fs-btn-dark" onClick={() => openTrModal()}>
+                  <Plus size={13}/> Add Route
+                </button>
+              </div>
+
+              {data.transport.length === 0 ? (
+                <div className="fs-card">
+                  <div className="fs-empty">
+                    <div className="fs-empty-icon"><Bus size={20}/></div>
+                    <h3>No transport tiers yet</h3>
+                    <p>Add routes, zones or pickup codes and set fee amounts</p>
+                    <button className="fs-btn fs-btn-ghost" style={{ marginTop: '0.5rem' }} onClick={() => openTrModal()}>
+                      <Plus size={13}/> Add First Route
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="fs-tr-grid">
+                  {data.transport.map((tr, i) => (
+                    <div key={tr.id} className="fs-tr-card" style={{ animationDelay: `${i * 30}ms` }}>
+                      <div className="fs-tr-card-top">
+                        <div className="fs-tr-icon"><Bus size={15}/></div>
+                        <div style={{ display: 'flex', gap: '0.2rem' }}>
+                          <button className="fs-icon-btn" onClick={() => openTrModal(tr)}><Pencil size={12}/></button>
+                          <button className="fs-icon-btn del" onClick={() => setDelConfirm({ type: 'transport', id: tr.id, label: tr.label })}><Trash2 size={12}/></button>
+                        </div>
+                      </div>
+                      <div>
+                        <div className="fs-tr-label">{tr.label}</div>
+                        <div className="fs-tr-amount" style={{ marginTop: '0.4rem' }}>{fmt(tr.amount)}</div>
+                        <div className="fs-tr-cycle">per {tr.termMode}</div>
+                      </div>
+                      <div style={{ display: 'flex', gap: '0.35rem' }}>
+                        <span className="fs-pill pill-amber"><Tag size={8}/> {tr.label}</span>
+                        <span className="fs-pill pill-gray">{tr.termMode}</span>
+                      </div>
+                    </div>
+                  ))}
+                  <button className="fs-add-card" onClick={() => openTrModal()}>
+                    <div className="fs-add-ring"><Plus size={13}/></div>
+                    Add Route / Zone
+                  </button>
+                </div>
+              )}
+            </>
+          )}
+
+          {/* ═══════ BOOKS ═══════ */}
+          {activeTab === 'books' && (
+            <>
+              <div className="fs-sec-head">
+                <div>
+                  <div className="fs-sec-title">Books Fee</div>
+                  <div className="fs-sec-sub">One-time annual book charges per class</div>
+                </div>
+              </div>
+              <div className="fs-card">
+                <table className="fs-tbl">
+                  <thead>
+                    <tr>
+                      <th>Class</th>
+                      <th>Amount</th>
+                      <th>Note</th>
+                      <th>Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {data.books.map((b, i) => (
+                      <tr key={b.classLabel}>
+                        <td>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
+                            <span className="fs-chip fs-chip-green">{b.classLabel}</span>
+                            <div>
+                              <div style={{ fontWeight: 600, fontSize: '0.82rem' }}>Class {b.classLabel}</div>
+                              <div style={{ fontSize: '0.65rem', color: '#94A3B8' }}>Annual · one-time</div>
+                            </div>
+                          </div>
+                        </td>
+                        <td>
+                          <div className="fs-amt-wrap">
+                            <span className="fs-amt-prefix" style={{ background: '#F0FDF4', color: '#16A34A' }}><IndianRupee size={12}/></span>
+                            <input type="number" className="fs-amt-input" min={0} placeholder="0"
+                              value={b.amount || ''}
+                              onChange={e => updateBooks(i, 'amount', parseFloat(e.target.value) || 0)}/>
+                          </div>
+                        </td>
+                        <td>
+                          <input type="text" className="fs-note-input" placeholder="e.g. Includes workbooks"
+                            value={b.note}
+                            onChange={e => updateBooks(i, 'note', e.target.value)}/>
+                        </td>
+                        <td>
+                          {b.amount > 0
+                            ? <span className="fs-pill pill-green"><Check size={8}/> Set</span>
+                            : <span className="fs-pill pill-gray">Not set</span>
+                          }
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
+
+          {/* ═══════ MISC ═══════ */}
           {activeTab === 'misc' && (
             <>
-              <div className="fs-section-head">
+              <div className="fs-sec-head">
                 <div>
-                  <div className="fs-section-title">Miscellaneous Fees</div>
-                  <div className="fs-section-sub">Exam fees, sports fees, lab charges, and any custom school-defined fees</div>
+                  <div className="fs-sec-title">Miscellaneous Fees</div>
+                  <div className="fs-sec-sub">Exam, sports, lab, and any custom school-defined fees</div>
                 </div>
                 <button className="fs-btn fs-btn-dark" onClick={() => openMiscModal()}>
-                  <Plus size={14}/> Add Fee Item
+                  <Plus size={13}/> Add Fee Item
                 </button>
               </div>
 
               {data.misc.length === 0 ? (
-                <div style={{ background:'#fff', border:'1px solid #E5E7EB', borderRadius:'14px' }}>
+                <div className="fs-card">
                   <div className="fs-empty">
                     <div className="fs-empty-icon"><Sparkles size={20}/></div>
                     <h3>No miscellaneous fees defined</h3>
-                    <p>Add exam fees, sports fees, lab charges, or any custom fee your school collects</p>
-                    <button className="fs-btn fs-btn-outline" style={{ marginTop:'0.5rem' }} onClick={() => openMiscModal()}>
+                    <p>Add exam fees, sports charges, lab fees, or any custom fee</p>
+                    <button className="fs-btn fs-btn-ghost" style={{ marginTop: '0.5rem' }} onClick={() => openMiscModal()}>
                       <Plus size={13}/> Add First Fee
                     </button>
                   </div>
@@ -990,45 +971,39 @@ export default function FeeStructurePage() {
               ) : (
                 <div className="fs-misc-grid">
                   {data.misc.map((m, i) => (
-                    <div key={m.id} className={`fs-misc-card${m.isActive ? '' : ' inactive'}`} style={{ animationDelay:`${i*30}ms` }}>
-                      <div className="fs-misc-card-body">
-                        <div className="fs-misc-card-top">
-                          <div style={{ display:'flex', alignItems:'center', gap:'0.75rem' }}>
-                            <div className="fs-misc-icon"><Sparkles size={14}/></div>
+                    <div key={m.id} className={`fs-misc-card${m.isActive ? '' : ' off'}`} style={{ animationDelay: `${i * 30}ms` }}>
+                      <div className="fs-misc-body">
+                        <div className="fs-misc-head">
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
+                            <div className="fs-misc-icon"><Sparkles size={13}/></div>
                             <div className="fs-misc-name">{m.name}</div>
                           </div>
-                          <div style={{ display:'flex', gap:'0.25rem' }}>
-                            <button className="fs-icon-btn" onClick={() => openMiscModal(m)}><Pencil size={13}/></button>
-                            <button className="fs-icon-btn danger"
-                              onClick={() => setDelConfirm({ type:'misc', id: m.id, label: m.name })}>
-                              <Trash2 size={13}/>
-                            </button>
+                          <div style={{ display: 'flex', gap: '0.2rem' }}>
+                            <button className="fs-icon-btn" onClick={() => openMiscModal(m)}><Pencil size={12}/></button>
+                            <button className="fs-icon-btn del" onClick={() => setDelConfirm({ type: 'misc', id: m.id, label: m.name })}><Trash2 size={12}/></button>
                           </div>
                         </div>
                         <div className="fs-misc-amount">{fmt(m.amount)}</div>
                         <div className="fs-misc-meta">
-                          <span className={`fs-pill ${m.frequency === 'once' ? 'fs-pill-blue' : m.frequency === 'monthly' ? 'fs-pill-amber' : 'fs-pill-purple'}`}>
+                          <span className={`fs-pill ${m.frequency === 'once' ? 'pill-blue' : m.frequency === 'monthly' ? 'pill-amber' : 'pill-purple'}`}>
                             {m.frequency === 'once' ? 'One-time' : m.frequency === 'monthly' ? 'Monthly' : 'Annual'}
                           </span>
-                          <span className={`fs-pill ${m.applicableTo === 'all' ? 'fs-pill-green' : m.applicableTo === 'optional' ? 'fs-pill-gray' : 'fs-pill-blue'}`}>
+                          <span className={`fs-pill ${m.applicableTo === 'all' ? 'pill-green' : m.applicableTo === 'optional' ? 'pill-gray' : 'pill-blue'}`}>
                             {m.applicableTo === 'all' ? 'All students' : m.applicableTo === 'optional' ? 'Optional' : `Class ${m.classLabel}`}
                           </span>
                         </div>
                       </div>
-                      <div className="fs-misc-footer">
-                        <span style={{ fontSize:'0.7rem', color: m.isActive ? '#16A34A' : '#9CA3AF', fontWeight:600 }}>
+                      <div className="fs-misc-foot">
+                        <span className={`fs-misc-status ${m.isActive ? 'on' : 'off'}`}>
                           {m.isActive ? 'Active' : 'Disabled'}
                         </span>
-                        <button
-                          className={`fs-toggle ${m.isActive ? 'on' : 'off'}`}
-                          onClick={() => toggleMiscActive(m.id)}
-                          title={m.isActive ? 'Disable fee' : 'Enable fee'}
-                        />
+                        <button className={`fs-toggle ${m.isActive ? 'on' : 'off'}`}
+                          onClick={() => toggleMiscActive(m.id)}/>
                       </div>
                     </div>
                   ))}
-                  <button className="fs-misc-add" onClick={() => openMiscModal()}>
-                    <div className="fs-misc-add-ring"><Plus size={14}/></div>
+                  <button className="fs-add-card fs-misc-add-card" onClick={() => openMiscModal()}>
+                    <div className="fs-add-ring"><Plus size={13}/></div>
                     Add Fee Item
                   </button>
                 </div>
@@ -1040,78 +1015,69 @@ export default function FeeStructurePage() {
         {/* ── Floating save bar ───────────────────────────────────────────── */}
         {dirty && (
           <div className="fs-save-bar">
-            <span className="fs-save-bar-dot"/>
-            <span>You have unsaved changes</span>
-            <button className="fs-btn fs-btn-outline fs-btn-sm"
-              style={{ background:'rgba(255,255,255,0.1)', border:'1px solid rgba(255,255,255,0.2) !important', color:'rgba(255,255,255,0.7)' }}
+            <span className="fs-save-dot"/>
+            <span>Unsaved changes</span>
+            <button className="fs-btn fs-btn-ghost fs-btn-sm"
+              style={{ background: 'rgba(255,255,255,0.08)', border: '1px solid rgba(255,255,255,0.15) !important', color: 'rgba(255,255,255,0.7)' }}
               onClick={() => { setDirty(false); window.location.reload(); }}>
               Discard
             </button>
-            <button className={`fs-btn fs-btn-success fs-btn-sm${saving ? ' fs-saving' : ''}`}
+            <button className={`fs-btn fs-btn-success fs-btn-sm${saving ? ' fs-pulsing' : ''}`}
               disabled={saving} onClick={handleSave}>
-              {saving ? 'Saving…' : saved ? <><Check size={13}/> Saved!</> : <><Check size={13}/> Save Changes</>}
+              {saving ? 'Saving…' : saved ? <><Check size={12}/> Saved</> : <><Check size={12}/> Save</>}
             </button>
           </div>
         )}
       </div>
 
-      {/* ══════════════════════════════════════════════════════════════════════
-          TRANSPORT MODAL
-      ══════════════════════════════════════════════════════════════════════ */}
+      {/* ── Transport modal ───────────────────────────────────────────────── */}
       {trModal && (
         <div className="fs-overlay" onClick={() => setTrModal(false)}>
           <div className="fs-modal" onClick={e => e.stopPropagation()}>
             <div className="fs-modal-head">
               <div>
-                <h2>{trEdit ? 'Edit Route / Zone' : 'Add Route / Zone'}</h2>
-                <p>Define a transport tier and its fee amount</p>
+                <div className="fs-modal-title">{trEdit ? 'Edit Route / Zone' : 'Add Route / Zone'}</div>
+                <div className="fs-modal-sub">Define a transport tier and its fee amount</div>
               </div>
-              <button className="fs-modal-close" onClick={() => setTrModal(false)}><X size={14}/></button>
+              <button className="fs-modal-x" onClick={() => setTrModal(false)}><X size={13}/></button>
             </div>
-
-            {trError && <div className="fs-error"><AlertCircle size={13}/>{trError}</div>}
-
+            {trError && <div className="fs-merror"><AlertCircle size={12}/>{trError}</div>}
             <div className="fs-field">
-              <label className="fs-label">Route / Zone / Pickup Code *</label>
-              <div className="fs-input-wrap">
-                <Bus size={14} className="fs-input-icon"/>
-                <input className="fs-input pl" placeholder="e.g.  Zone A,  Route 3,  PICK-001"
-                  autoFocus value={trLabel}
+              <label className="fs-label">Route / Zone / Code *</label>
+              <div className="fs-minput-wrap">
+                <Bus size={13}/>
+                <input className="fs-minput fs-minput-icon" autoFocus
+                  placeholder="e.g. Zone A, Route 3, PICK-001"
+                  value={trLabel}
                   onChange={e => { setTrLabel(e.target.value); setTrError(''); }}
                   onKeyDown={e => e.key === 'Enter' && saveTr()}/>
               </div>
-              <p className="fs-hint">This label will appear on student fee slips</p>
             </div>
-
             <div className="fs-field">
               <label className="fs-label">Fee Amount (₹)</label>
-              <div className="fs-input-wrap">
-                <IndianRupee size={14} className="fs-input-icon"/>
-                <input type="number" className="fs-input pl" placeholder="0" min={0}
+              <div className="fs-minput-wrap">
+                <IndianRupee size={13}/>
+                <input type="number" className="fs-minput fs-minput-icon" placeholder="0" min={0}
                   value={trAmount}
                   onChange={e => setTrAmount(e.target.value)}
                   onKeyDown={e => e.key === 'Enter' && saveTr()}/>
               </div>
             </div>
-
             <div className="fs-field">
               <label className="fs-label">Billing Cycle</label>
-              <div className="fs-radio-group">
+              <div className="fs-radio-row">
                 {TERM_OPTS.map(o => (
-                  <button key={o.value}
-                    className={`fs-radio-opt${trTerm === o.value ? ' sel' : ''}`}
-                    onClick={() => setTrTerm(o.value)}>
+                  <button key={o.value} className={`fs-radio${trTerm === o.value ? ' sel' : ''}`}
+                    onClick={() => setTrTerm(o.value as TransportEntry['termMode'])}>
                     <span className="fs-radio-dot"/>
                     {o.label}
                   </button>
                 ))}
               </div>
             </div>
-
             <div className="fs-modal-actions">
-              <button className="fs-modal-cancel" onClick={() => setTrModal(false)}>Cancel</button>
-              <button className="fs-modal-confirm"
-                disabled={!trLabel.trim()} onClick={saveTr}>
+              <button className="fs-mcancel" onClick={() => setTrModal(false)}>Cancel</button>
+              <button className="fs-mconfirm" disabled={!trLabel.trim()} onClick={saveTr}>
                 {trEdit ? 'Save Changes' : 'Add Route'}
               </button>
             </div>
@@ -1119,89 +1085,70 @@ export default function FeeStructurePage() {
         </div>
       )}
 
-      {/* ══════════════════════════════════════════════════════════════════════
-          MISC MODAL
-      ══════════════════════════════════════════════════════════════════════ */}
+      {/* ── Misc modal ───────────────────────────────────────────────────── */}
       {miscModal && (
         <div className="fs-overlay" onClick={() => setMiscModal(false)}>
           <div className="fs-modal" onClick={e => e.stopPropagation()}>
             <div className="fs-modal-head">
               <div>
-                <h2>{miscEdit ? 'Edit Fee Item' : 'Add Miscellaneous Fee'}</h2>
-                <p>Exam fee, sports fee, lab charge, or any custom fee</p>
+                <div className="fs-modal-title">{miscEdit ? 'Edit Fee Item' : 'Add Miscellaneous Fee'}</div>
+                <div className="fs-modal-sub">Exam, sports, lab, or any custom fee</div>
               </div>
-              <button className="fs-modal-close" onClick={() => setMiscModal(false)}><X size={14}/></button>
+              <button className="fs-modal-x" onClick={() => setMiscModal(false)}><X size={13}/></button>
             </div>
-
-            {miscError && <div className="fs-error"><AlertCircle size={13}/>{miscError}</div>}
-
+            {miscError && <div className="fs-merror"><AlertCircle size={12}/>{miscError}</div>}
             <div className="fs-field">
               <label className="fs-label">Fee Name *</label>
-              <div className="fs-input-wrap">
-                <Sparkles size={14} className="fs-input-icon"/>
-                <input className="fs-input pl" placeholder="e.g.  Exam Fee,  Sports Fee,  Lab Charges"
-                  autoFocus value={miscName}
-                  onChange={e => { setMiscName(e.target.value); setMiscError(''); }}
-                  onKeyDown={e => e.key === 'Enter' && saveMisc()}/>
+              <div className="fs-minput-wrap">
+                <Sparkles size={13}/>
+                <input className="fs-minput fs-minput-icon" autoFocus
+                  placeholder="e.g. Exam Fee, Sports Fee, Lab Charges"
+                  value={miscName}
+                  onChange={e => { setMiscName(e.target.value); setMiscError(''); }}/>
               </div>
             </div>
-
             <div className="fs-field">
               <label className="fs-label">Amount (₹)</label>
-              <div className="fs-input-wrap">
-                <IndianRupee size={14} className="fs-input-icon"/>
-                <input type="number" className="fs-input pl" placeholder="0" min={0}
-                  value={miscAmount}
-                  onChange={e => setMiscAmount(e.target.value)}/>
+              <div className="fs-minput-wrap">
+                <IndianRupee size={13}/>
+                <input type="number" className="fs-minput fs-minput-icon" placeholder="0" min={0}
+                  value={miscAmount} onChange={e => setMiscAmount(e.target.value)}/>
               </div>
             </div>
-
             <div className="fs-field">
               <label className="fs-label">Applicable To</label>
-              <div className="fs-radio-group">
-                {[
-                  { value:'all',      label:'All Students' },
-                  { value:'class',    label:'Specific Class' },
-                  { value:'optional', label:'Optional' },
-                ].map(o => (
-                  <button key={o.value}
-                    className={`fs-radio-opt${miscApply === o.value ? ' sel' : ''}`}
+              <div className="fs-radio-row">
+                {[{ value: 'all', label: 'All Students' }, { value: 'class', label: 'Specific Class' }, { value: 'optional', label: 'Optional' }].map(o => (
+                  <button key={o.value} className={`fs-radio${miscApply === o.value ? ' sel' : ''}`}
                     onClick={() => setMiscApply(o.value as MiscFee['applicableTo'])}>
-                    <span className="fs-radio-dot"/>
-                    {o.label}
+                    <span className="fs-radio-dot"/>{o.label}
                   </button>
                 ))}
               </div>
             </div>
-
             {miscApply === 'class' && (
               <div className="fs-field">
                 <label className="fs-label">Select Class</label>
-                <select className="fs-mselect" value={miscClass}
-                  onChange={e => setMiscClass(e.target.value)}>
-                  <option value="">— Choose a class</option>
+                <select className="fs-mselect" value={miscClass} onChange={e => setMiscClass(e.target.value)}>
+                  <option value="">— Choose a class —</option>
                   {CLASS_LABELS.map(c => <option key={c} value={c}>Class {c}</option>)}
                 </select>
               </div>
             )}
-
             <div className="fs-field">
               <label className="fs-label">Frequency</label>
-              <div className="fs-radio-group">
+              <div className="fs-radio-row">
                 {FREQ_OPTS.map(o => (
-                  <button key={o.value}
-                    className={`fs-radio-opt${miscFreq === o.value ? ' sel' : ''}`}
+                  <button key={o.value} className={`fs-radio${miscFreq === o.value ? ' sel' : ''}`}
                     onClick={() => setMiscFreq(o.value)}>
-                    <span className="fs-radio-dot"/>
-                    {o.label}
+                    <span className="fs-radio-dot"/>{o.label}
                   </button>
                 ))}
               </div>
             </div>
-
             <div className="fs-modal-actions">
-              <button className="fs-modal-cancel" onClick={() => setMiscModal(false)}>Cancel</button>
-              <button className="fs-modal-confirm"
+              <button className="fs-mcancel" onClick={() => setMiscModal(false)}>Cancel</button>
+              <button className="fs-mconfirm"
                 disabled={!miscName.trim() || (miscApply === 'class' && !miscClass)}
                 onClick={saveMisc}>
                 {miscEdit ? 'Save Changes' : 'Add Fee Item'}
@@ -1211,25 +1158,23 @@ export default function FeeStructurePage() {
         </div>
       )}
 
-      {/* ══════════════════════════════════════════════════════════════════════
-          DELETE CONFIRM
-      ══════════════════════════════════════════════════════════════════════ */}
+      {/* ── Delete confirm ─────────────────────────────────────────────────── */}
       {delConfirm && (
         <div className="fs-overlay" onClick={() => setDelConfirm(null)}>
-          <div className="fs-modal" style={{ maxWidth:'380px' }} onClick={e => e.stopPropagation()}>
+          <div className="fs-modal" style={{ maxWidth: '360px' }} onClick={e => e.stopPropagation()}>
             <div className="fs-modal-head">
               <div>
-                <h2>Delete "{delConfirm.label}"?</h2>
-                <p>This will remove the fee entry permanently</p>
+                <div className="fs-modal-title">Delete "{delConfirm.label}"?</div>
+                <div className="fs-modal-sub">This action cannot be undone</div>
               </div>
-              <button className="fs-modal-close" onClick={() => setDelConfirm(null)}><X size={14}/></button>
+              <button className="fs-modal-x" onClick={() => setDelConfirm(null)}><X size={13}/></button>
             </div>
-            <p style={{ fontSize:'0.78rem', color:'#6B7280', lineHeight:1.6, marginBottom:'0.5rem' }}>
-              This action cannot be undone. Existing student fee records referencing this entry will not be affected.
+            <p style={{ fontSize: '0.75rem', color: '#64748B', lineHeight: 1.65, marginBottom: '0.5rem' }}>
+              Existing student records referencing this fee will not be affected. Only the structure definition will be removed.
             </p>
             <div className="fs-modal-actions">
-              <button className="fs-modal-cancel" onClick={() => setDelConfirm(null)}>Cancel</button>
-              <button className="fs-modal-confirm-danger"
+              <button className="fs-mcancel" onClick={() => setDelConfirm(null)}>Cancel</button>
+              <button className="fs-mconfirm-del"
                 onClick={() => delConfirm.type === 'transport' ? deleteTr(delConfirm.id) : deleteMisc(delConfirm.id)}>
                 Delete
               </button>

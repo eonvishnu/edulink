@@ -105,11 +105,51 @@ export default function StudentsPage() {
   useEffect(() => {
     if (!schoolId) return;
     const unsub = onSnapshot(
-      query(collection(db, 'schools', schoolId, 'students'), orderBy('class', 'asc'), orderBy('roll_no', 'asc')),
+      query(collection(db, 'schools', schoolId, 'students'),orderBy('className', 'asc')),
       snap => {
-        setStudents(snap.docs.map(d => ({ id: d.id, ...d.data() } as Student)));
-        setLoading(false);
-      }
+    const mapped = snap.docs.map(d => {
+    const data = d.data() as any;
+
+    const profile = data.profile || {};
+    const parent  = data.parent || {};
+
+    return {
+      id: d.id,
+
+      // 🔥 map new → old UI
+      name: profile.name || '',
+      roll_no: profile.rollNo || '',
+
+      class: data.className || '',
+      section: data.section || '',
+
+      gender: profile.gender || 'Male',
+      dob: profile.dob || '',
+
+      email: '', // optional later
+      phone: parent.fatherPhone || parent.motherPhone || '',
+
+      parentName: parent.fatherName || parent.motherName || '',
+      parentPhone: parent.fatherPhone || parent.motherPhone || '',
+
+      address: data.address || '',
+
+      feeStatus: 'Pending' as FeeStatus, // until you integrate fees
+      status: (data.status || 'active') as StudentStatus,
+
+      avatarColor: data.avatarColor || '#6366F1',
+
+      admissionDate: data.createdAt
+        ? new Date(data.createdAt.seconds * 1000).toLocaleDateString()
+        : '',
+
+      bloodGroup: profile.bloodGroup || '',
+      };
+     });
+
+      setStudents(mapped);    
+      setLoading(false);
+    }
     );
     return () => unsub();
   }, [schoolId]);
@@ -174,17 +214,54 @@ export default function StudentsPage() {
     try {
       if (editTarget?.id) {
         await updateDoc(doc(db, 'schools', schoolId, 'students', editTarget.id), {
-          ...form, updatedAt: serverTimestamp(),
-        });
+
+  profile: {
+    name: form.name,
+    rollNo: form.roll_no,
+    gender: form.gender,
+    dob: form.dob,
+    bloodGroup: form.bloodGroup,
+  },
+
+  className: form.class,
+  section: form.section,
+
+  parent: {
+    fatherName: form.parentName,
+    fatherPhone: form.parentPhone,
+  },
+
+  address: form.address,
+  status: form.status,
+
+  updatedAt: serverTimestamp(),
+});
         if (selected?.id === editTarget.id) setSelected({ ...selected, ...form });
       } else {
-        await addDoc(collection(db, 'schools', schoolId, 'students'), {
-          ...form,
-          avatarColor: randomColor(),
-          admissionDate: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
-          createdAt: serverTimestamp(),
-        });
-      }
+          await addDoc(collection(db, 'schools', schoolId, 'students'), {
+            profile: {
+              name: form.name,
+              rollNo: form.roll_no,
+              gender: form.gender,
+              dob: form.dob,
+              bloodGroup: form.bloodGroup,
+              photoUrl: null,
+            },
+            className: form.class,
+            section: form.section,
+
+           parent: {
+            fatherName: form.parentName,
+            fatherPhone: form.parentPhone,
+            },
+
+           address: form.address,
+            status: form.status,
+
+           avatarColor: AVATAR_COLORS[Math.floor(Math.random() * AVATAR_COLORS.length)],
+           createdAt: serverTimestamp(),
+          });
+       }
       setDrawerOpen(false);
       setEditTarget(null);
     } catch (e) { console.error(e); setFormError('Failed to save. Try again.'); }
