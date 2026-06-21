@@ -48,7 +48,11 @@ export default function FeesDashboardPage() {
   const [statusFilter, setStatusFilter] = useState("all");
   const [classFilter, setClassFilter] = useState("all");
   const [termFilter, setTermFilter] = useState("all");
-  const [percentageFilter, setPercentageFilter] = useState("all");
+  const [percentageFilter, setPercentageFilter] = useState("");
+
+const [percentageMode, setPercentageMode] = useState<
+  "less" | "greater"
+>("less");
   const [mode, setMode] = useState<"term" | "annual">("term");
 
   useEffect(() => {
@@ -102,30 +106,26 @@ export default function FeesDashboardPage() {
 
       let percentageMatch = true;
 
-      if (mode === "annual" && percentageFilter !== "all") {
-        const percent =
-          invoice.summary.total > 0
-            ? (invoice.paidAmount / invoice.summary.total) * 100
-            : 0;
+      if (mode === "annual" && percentageFilter) {
 
-        switch (percentageFilter) {
-          case "0-25":
-            percentageMatch = percent <= 25;
-            break;
+  const percent =
+    invoice.summary.total > 0
+      ? (invoice.paidAmount /
+          invoice.summary.total) *
+        100
+      : 0;
 
-          case "25-50":
-            percentageMatch = percent > 25 && percent <= 50;
-            break;
+  const target =
+    Number(percentageFilter);
 
-          case "50-75":
-            percentageMatch = percent > 50 && percent <= 75;
-            break;
-
-          case "75-100":
-            percentageMatch = percent > 75;
-            break;
-        }
-      }
+  if (percentageMode === "less") {
+    percentageMatch =
+      percent < target;
+  } else {
+    percentageMatch =
+      percent > target;
+  }
+}
 
       return (
         searchMatch &&
@@ -142,6 +142,7 @@ export default function FeesDashboardPage() {
     classFilter,
     termFilter,
     percentageFilter,
+    percentageMode,
     mode,
   ]);
 
@@ -304,17 +305,37 @@ export default function FeesDashboardPage() {
                 <option value="term_3">Term 3 Pending</option>
               </select>
             ) : (
-              <select
-                value={percentageFilter}
-                onChange={(e) => setPercentageFilter(e.target.value)}
-                className="rounded-2xl border border-zinc-200 bg-zinc-50 px-4 py-3 text-sm outline-none"
-              >
-                <option value="all">All Percentage</option>
-                <option value="0-25">0% - 25%</option>
-                <option value="25-50">25% - 50%</option>
-                <option value="50-75">50% - 75%</option>
-                <option value="75-100">75% - 100%</option>
-              </select>
+              <div className="flex gap-3">
+  <select
+    value={percentageMode}
+    onChange={(e) =>
+      setPercentageMode(
+        e.target.value as "less" | "greater"
+      )
+    }
+    className="rounded-2xl border border-zinc-200 bg-zinc-50 px-4 py-3 text-sm outline-none"
+  >
+    <option value="less">
+      Less Than
+    </option>
+
+    <option value="greater">
+      Greater Than
+    </option>
+  </select>
+
+  <input
+    type="number"
+    value={percentageFilter}
+    onChange={(e) =>
+      setPercentageFilter(
+        e.target.value
+      )
+    }
+    placeholder="%"
+    className="w-full rounded-2xl border border-zinc-200 bg-zinc-50 px-4 py-3 text-sm outline-none"
+  />
+</div>
             )}
           </div>
         </div>

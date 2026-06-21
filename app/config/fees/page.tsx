@@ -4,12 +4,20 @@ import { useState, useEffect } from 'react';
 import { db } from '@/lib/firebase';
 import { useAuth } from '@/context/AuthContext';
 import {
-  collection, onSnapshot, doc, setDoc, serverTimestamp,
+  doc,
+  collection,
+  query,
+  orderBy,
+  onSnapshot,
+  setDoc,
+  updateDoc,
+  deleteDoc,
+  serverTimestamp,
 } from 'firebase/firestore';
 import {
   Plus, X, Trash2, ChevronRight, Pencil, Check,
   AlertCircle, IndianRupee, Bus, BookOpen, Layers,
-  Sparkles, Loader2, Tag, Eye, EyeOff,
+  Sparkles, Loader2, Tag,
 } from 'lucide-react';
 
 // ── Types ──────────────────────────────────────────────────────────────────
@@ -22,10 +30,9 @@ interface TuitionEntry {
   amount    : number;
 }
 interface TransportEntry {
-  id      : string;
-  label   : string;
-  amount  : number;
-  termMode: 'monthly' | 'quarterly' | 'annual';
+  id    : string;
+  label : string;
+  amount: number;
 }
 interface BooksEntry {
   id        : string;
@@ -44,6 +51,7 @@ interface MiscFee {
 }
 interface FeeSchedule {
   type         : FeeMode;
+  termCount    : number;
   terms        : { name: string; dueDate: string }[];
   annualDueDate: string;
   finalDueDate : string;
@@ -59,21 +67,28 @@ interface FeeStructureDoc {
 
 // ── Constants ──────────────────────────────────────────────────────────────
 
-const CLASS_LABELS = ['1','2','3','4','5','6','7','8','9','10','11','12'];
 const uid = () => crypto.randomUUID().slice(0, 8);
 
+const DEFAULT_TERM_COUNT = 3;
+
+const maketerms = (
+  count: number,
+  existing: { name?: string; dueDate?: string }[] = []
+) =>
+  Array.from({ length: count }, (_, i) => ({
+    name: existing[i]?.name || `Term ${i + 1}`,
+    dueDate: existing[i]?.dueDate || '',
+  }));
+
 const EMPTY: FeeStructureDoc = {
-  tuition  : CLASS_LABELS.map(c => ({ classLabel: c, amount: 0 })),
+  tuition  : [],
   transport: [],
-  books    : CLASS_LABELS.map(c => ({ id: uid(), classLabel: c, amount: 0, note: '' })),
+  books    : [],
   misc     : [],
   schedule : {
     type         : 'term',
-    terms        : [
-      { name: 'Term 1', dueDate: '' },
-      { name: 'Term 2', dueDate: '' },
-      { name: 'Term 3', dueDate: '' },
-    ],
+    termCount    : DEFAULT_TERM_COUNT,
+    terms        : maketerms(DEFAULT_TERM_COUNT),
     annualDueDate: '',
     finalDueDate : '',
   },
@@ -95,6 +110,11 @@ const TABS: { id: FeeCategory; label: string; icon: React.ReactNode; accent: str
 const fmt = (n: number) =>
   new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(n);
 
+const calculatePerTerm = (amount: number, terms: number) => {
+  if (!terms) return amount;
+  return Math.round(amount / terms);
+};
+
 // ── Component ──────────────────────────────────────────────────────────────
 
 export default function FeeStructurePage() {
@@ -106,13 +126,12 @@ export default function FeeStructurePage() {
   const [saved,     setSaved    ] = useState(false);
   const [activeTab, setActiveTab] = useState<FeeCategory>('tuition');
   const [dirty,     setDirty    ] = useState(false);
+  const [classLabels, setClassLabels] = useState<string[]>([]);
 
-  // transport modal
   const [trModal,  setTrModal ] = useState(false);
   const [trEdit,   setTrEdit  ] = useState<TransportEntry | null>(null);
   const [trLabel,  setTrLabel ] = useState('');
   const [trAmount, setTrAmount] = useState('');
-  const [trTerm,   setTrTerm  ] = useState<TransportEntry['termMode']>('annual');
   const [trError,  setTrError ] = useState('');
 
   // misc modal
@@ -129,21 +148,103 @@ export default function FeeStructurePage() {
 
   // ── Firestore ─────────────────────────────────────────────────────────────
   useEffect(() => {
-    if (authLoading || !profile?.schoolId) return;
-    const unsub = onSnapshot(
-      doc(db, 'schools', profile.schoolId, 'config', 'feeStructure'),
-      snap => {
-        if (snap.exists()) {
-          const d = snap.data() as FeeStructureDoc;
-          const tuition = CLASS_LABELS.map(c => d.tuition?.find(t => t.classLabel === c) ?? { classLabel: c, amount: 0 });
-          const books   = CLASS_LABELS.map(c => d.books?.find(b => b.classLabel === c)   ?? { id: uid(), classLabel: c, amount: 0, note: '' });
-          setData({ ...EMPTY, ...d, tuition, books });
-        }
-        setLoading(false);
-      }
-    );
-    return () => unsub();
-  }, [profile?.schoolId, authLoading]);
+  if (
+  authLoading ||
+  !profile?.schoolId ||
+  classLabels.length === 0
+) return;
+
+  const unsub = onSnapshot(
+    doc(db, 'schools', profile.schoolId, 'config', 'feeStructure'),
+    (snap) => {
+      if (snap.exists()) {
+  const d = snap.data() as FeeStructureDoc;
+
+  const tuition = classLabels.map(c => {
+    const existing = d.tuition?.find(t => t.classLabel === c);
+
+    return existing ?? {
+      classLabel: c,
+      amount: 0,
+    };
+  });
+
+  const books = classLabels.map(c => {
+    const existing = d.books?.find(b => b.classLabel === c);
+
+    return existing ?? {
+      id: uid(),
+      classLabel: c,
+      amount: 0,
+      note: '',
+    };
+  });
+
+  const savedSchedule = d.schedule ?? EMPTY.schedule!;
+
+  const termCount =
+    savedSchedule.termCount ??
+    savedSchedule.terms?.length ??
+    DEFAULT_TERM_COUNT;
+
+  const schedule = {
+    ...savedSchedule,
+    termCount,
+    terms: maketerms(termCount, savedSchedule.terms ?? []),
+  };
+
+  setData({
+    ...EMPTY,
+    ...d,
+    tuition,
+    books,
+    schedule,
+  });
+}
+else {
+  setData({
+    ...EMPTY,
+    tuition: classLabels.map(c => ({
+      classLabel: c,
+      amount: 0,
+    })),
+    books: classLabels.map(c => ({
+      id: uid(),
+      classLabel: c,
+      amount: 0,
+      note: '',
+    })),
+  });
+}
+      
+
+      setLoading(false);
+    }
+  );
+
+  return () => unsub();
+}, [profile?.schoolId, authLoading, classLabels]);
+
+useEffect(() => {
+  if (authLoading || !profile?.schoolId) return;
+
+  const unsub = onSnapshot(
+    query(
+      collection(db, 'schools', profile.schoolId, 'classes'),
+      orderBy('orderIndex', 'asc')
+    ),
+    (snap) => {
+      const labels = snap.docs
+  .map((d) => d.data().className as string)
+  .filter(Boolean);
+
+setClassLabels(labels);
+    }
+  );
+
+  return () => unsub();
+}, [profile?.schoolId, authLoading]);
+  
 
   // ── Save ──────────────────────────────────────────────────────────────────
   async function handleSave() {
@@ -169,8 +270,25 @@ export default function FeeStructurePage() {
   const schedule = data.schedule ?? EMPTY.schedule!;
 
   function updateSchedule(next: Partial<FeeSchedule>) {
-    setData(d => ({ ...d, schedule: { ...schedule, ...next } }));
-    setDirty(true);
+  setData(d => ({
+    ...d,
+    schedule: {
+      ...schedule,
+      ...next,
+      terms: (next.terms ?? schedule.terms).map((t, i) => ({
+        name: t.name || `Term ${i + 1}`,
+        dueDate: t.dueDate || '',
+      })),
+    },
+  }));
+  setDirty(true);
+}
+
+  function updateTermCount(count: number) {
+    updateSchedule({
+      termCount: count,
+      terms    : maketerms(count, schedule.terms),
+    });
   }
 
   function updateTuition(idx: number, field: keyof TuitionEntry, val: string | number) {
@@ -182,14 +300,14 @@ export default function FeeStructurePage() {
 
   // transport
   function openTrModal(entry?: TransportEntry) {
-    if (entry) { setTrEdit(entry); setTrLabel(entry.label); setTrAmount(String(entry.amount)); setTrTerm(entry.termMode); }
-    else        { setTrEdit(null);  setTrLabel('');          setTrAmount('');                  setTrTerm('annual'); }
+    if (entry) { setTrEdit(entry); setTrLabel(entry.label); setTrAmount(String(entry.amount)); }
+    else        { setTrEdit(null);  setTrLabel('');          setTrAmount(''); }
     setTrError(''); setTrModal(true);
   }
   function saveTr() {
     if (!trLabel.trim()) { setTrError('Route/Zone name is required.'); return; }
     const amount = parseFloat(trAmount) || 0;
-    const entry  = { label: trLabel.trim(), amount, termMode: trTerm };
+    const entry  = { label: trLabel.trim(), amount };
     if (trEdit) mutate({ transport: data.transport.map(t => t.id === trEdit.id ? { ...t, ...entry } : t) });
     else        mutate({ transport: [...data.transport, { id: uid(), ...entry }] });
     setTrModal(false);
@@ -205,10 +323,17 @@ export default function FeeStructurePage() {
   function saveMisc() {
     if (!miscName.trim()) { setMiscError('Fee name is required.'); return; }
     const entry: MiscFee = {
-      id: miscEdit?.id ?? uid(), name: miscName.trim(), amount: parseFloat(miscAmount) || 0,
-      applicableTo: miscApply, classLabel: miscApply === 'class' ? miscClass : undefined,
-      frequency: miscFreq, isActive: miscEdit?.isActive ?? true,
-    };
+  id: miscEdit?.id ?? uid(),
+  name: miscName.trim(),
+  amount: parseFloat(miscAmount) || 0,
+  applicableTo: miscApply,
+  frequency: miscFreq,
+  isActive: miscEdit?.isActive ?? true,
+};
+
+if (miscApply === 'class') {
+  entry.classLabel = miscClass;
+}
     if (miscEdit) mutate({ misc: data.misc.map(m => m.id === miscEdit.id ? entry : m) });
     else          mutate({ misc: [...data.misc, entry] });
     setMiscModal(false);
@@ -220,12 +345,9 @@ export default function FeeStructurePage() {
 
   // totals
   const totalTuition   = data.tuition.reduce((s, t) => s + (t.amount || 0), 0);
-  const transportAmts  = data.transport.map(t => t.amount || 0);
-  const transportMin   = transportAmts.length > 0 ? Math.min(...transportAmts) : 0;
-  const transportMax   = transportAmts.length > 0 ? Math.max(...transportAmts) : 0;
-  const transportRange = transportAmts.length === 0 ? '—'
-    : transportAmts.length === 1 ? fmt(transportAmts[0])
-    : `${fmt(transportMin)} – ${fmt(transportMax)}`;
+  const avgTransport   = data.transport.length > 0
+    ? data.transport.reduce((s, t) => s + (t.amount || 0), 0) / data.transport.length
+    : 0;
   const totalBooks     = data.books.reduce((s, b) => s + (b.amount || 0), 0);
   const totalMisc      = data.misc.filter(m => m.isActive).reduce((s, m) => s + (m.amount || 0), 0);
 
@@ -705,11 +827,11 @@ export default function FeeStructurePage() {
         {/* ── Summary strip ─────────────────────────────────────────────── */}
         <div className="fs-strip">
           {[
-            { icon: <Layers size={11}/>,       label: 'Total Tuition',          val: fmt(totalTuition),          sub: `across ${CLASS_LABELS.length} classes` },
-            { icon: <Bus size={11}/>,           label: 'Transport Range',        val: transportRange,             sub: `${data.transport.length} route${data.transport.length !== 1 ? 's' : ''} defined` },
-            { icon: <BookOpen size={11}/>,      label: 'Books Total',            val: fmt(totalBooks),            sub: 'all classes combined' },
-            { icon: <Sparkles size={11}/>,      label: 'Misc (active)',          val: fmt(totalMisc),             sub: `${data.misc.filter(m => m.isActive).length} active items` },
-            { icon: <IndianRupee size={11}/>,   label: 'Base Total (excl. transport)', val: fmt(totalTuition + totalBooks + totalMisc), sub: 'transport varies by route' },
+            { icon: <Layers size={11}/>,       label: 'Total Tuition',   val: fmt(totalTuition),   sub: `across ${classLabels.length} classes` },
+            { icon: <Bus size={11}/>,           label: 'Transport Tiers', val: String(data.transport.length), sub: 'routes / zones' },
+            { icon: <BookOpen size={11}/>,      label: 'Books Total',     val: fmt(totalBooks),     sub: 'all classes combined' },
+            { icon: <Sparkles size={11}/>,      label: 'Misc (active)',   val: fmt(totalMisc),      sub: `${data.misc.filter(m => m.isActive).length} active items` },
+            { icon: <IndianRupee size={11}/>,   label: 'Avg Total / Student', val: fmt(totalTuition + avgTransport + totalBooks + totalMisc), sub: 'tuition + avg transport + books + misc' },
           ].map(s => (
             <div className="fs-strip-item" key={s.label}>
               <span className="fs-strip-label">{s.icon} {s.label}</span>
@@ -727,6 +849,27 @@ export default function FeeStructurePage() {
             <option value="term">Term-based</option>
             <option value="annual">Annual lump sum</option>
           </select>
+
+          {schedule.type === 'term' && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+              <span style={{ fontSize: '0.65rem', fontWeight: 600, color: '#94A3B8', whiteSpace: 'nowrap' }}>Terms</span>
+              {[2, 3, 4, 6, 10, 12].map(n => (
+                <button
+                  key={n}
+                  onClick={() => updateTermCount(n)}
+                  style={{
+                    height: '26px', padding: '0 0.55rem', borderRadius: '6px', border: 'none',
+                    fontFamily: 'Sora, sans-serif', fontSize: '0.7rem', fontWeight: 600, cursor: 'pointer',
+                    transition: 'all 0.12s',
+                    background: schedule.termCount === n ? '#0F172A' : '#F1F5F9',
+                    color     : schedule.termCount === n ? '#fff'     : '#64748B',
+                  }}
+                >
+                  {n}
+                </button>
+              ))}
+            </div>
+          )}
 
           {schedule.type === 'term' && schedule.terms.map((t, i) => (
             <div key={i} style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
@@ -810,12 +953,16 @@ export default function FeeStructurePage() {
                               value={t.amount || ''}
                               onChange={e => updateTuition(i, 'amount', parseFloat(e.target.value) || 0)}/>
                           </div>
+                          {schedule.type === 'term' && t.amount > 0 && (
+                            <div style={{ fontSize: '0.62rem', color: '#94A3B8', marginTop: '0.35rem', fontWeight: 600 }}>
+                              ≈ {fmt(calculatePerTerm(t.amount, schedule.terms.length))} / term
+                            </div>
+                          )}
                         </td>
                         <td>
-                          <select className="fs-select" value={t.termMode}
-                            onChange={e => updateTuition(i, 'termMode', e.target.value as TuitionEntry['termMode'])}>
-                            {TERM_OPTS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
-                          </select>
+                          <div className={`fs-pill ${schedule.type === 'term' ? 'pill-blue' : 'pill-purple'}`}>
+                            {schedule.type === 'term' ? 'Term Based' : 'Annual'}
+                          </div>
                         </td>
                         <td>
                           {t.amount > 0
@@ -869,11 +1016,11 @@ export default function FeeStructurePage() {
                       <div>
                         <div className="fs-tr-label">{tr.label}</div>
                         <div className="fs-tr-amount" style={{ marginTop: '0.4rem' }}>{fmt(tr.amount)}</div>
-                        <div className="fs-tr-cycle">per {tr.termMode}</div>
+                        <div className="fs-tr-cycle">Annual Transport Fee</div>
                       </div>
                       <div style={{ display: 'flex', gap: '0.35rem' }}>
                         <span className="fs-pill pill-amber"><Tag size={8}/> {tr.label}</span>
-                        <span className="fs-pill pill-gray">{tr.termMode}</span>
+                        <span className="fs-pill pill-gray">Annual</span>
                       </div>
                     </div>
                   ))}
@@ -1063,18 +1210,6 @@ export default function FeeStructurePage() {
                   onKeyDown={e => e.key === 'Enter' && saveTr()}/>
               </div>
             </div>
-            <div className="fs-field">
-              <label className="fs-label">Billing Cycle</label>
-              <div className="fs-radio-row">
-                {TERM_OPTS.map(o => (
-                  <button key={o.value} className={`fs-radio${trTerm === o.value ? ' sel' : ''}`}
-                    onClick={() => setTrTerm(o.value as TransportEntry['termMode'])}>
-                    <span className="fs-radio-dot"/>
-                    {o.label}
-                  </button>
-                ))}
-              </div>
-            </div>
             <div className="fs-modal-actions">
               <button className="fs-mcancel" onClick={() => setTrModal(false)}>Cancel</button>
               <button className="fs-mconfirm" disabled={!trLabel.trim()} onClick={saveTr}>
@@ -1131,7 +1266,7 @@ export default function FeeStructurePage() {
                 <label className="fs-label">Select Class</label>
                 <select className="fs-mselect" value={miscClass} onChange={e => setMiscClass(e.target.value)}>
                   <option value="">— Choose a class —</option>
-                  {CLASS_LABELS.map(c => <option key={c} value={c}>Class {c}</option>)}
+                  {classLabels.map(c => <option key={c} value={c}>Class {c}</option>)}
                 </select>
               </div>
             )}

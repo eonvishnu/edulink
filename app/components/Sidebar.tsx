@@ -60,13 +60,11 @@ const NAV: NavSection[] = [
   {
     title: 'Academic',
     items: [
-      { label: 'Timetable',        href: '/timetable',  icon: Calendar     },
       { label: 'Homework',         href: '/homework',   icon: BookOpen     },
       { label: 'Attendance',       href: '/attendance', icon: Clock        },
       { label: 'Results',          href: '/results',    icon: BarChart2    },
       { label: 'Notices',          href: '/notices',    icon: Bell         },
       { label: 'Configuration',    href: '/config',     icon: Settings     },
-      { label: 'Classes/Sections', href: '/classes',    icon: GraduationCap },
     ],
   },
 ];
