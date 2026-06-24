@@ -148,15 +148,18 @@ export default function NoticesPage() {
         .ntc * { box-sizing: border-box; margin: 0; padding: 0; }
 
         .ntc {
-          display: flex; height: 100%;
-          font-family: 'Geist', sans-serif;
-          background: #F8FAFC; color: #0F172A;
-          overflow: hidden;
-        }
+  display: flex;
+  height: calc(100vh - 72px); /* adjust for your dashboard header */
+  width: 100%;
+  font-family: 'Geist', sans-serif;
+  background: #F8FAFC;
+  color: #0F172A;
+  overflow: hidden;
+}
 
         /* ── Left panel ───────────────────────────────────────────────── */
         .ntc-left {
-          width: 340px; min-width: 340px; height: 100%;
+          width: 400px; min-width: 400px; height: 100%;
           background: #fff; border-right: 1px solid #E2E8F0;
           display: flex; flex-direction: column; overflow: hidden;
         }

@@ -302,10 +302,10 @@ export default function StudentsPage() {
         /* ── Topbar ─────────────────────────────────────────────────── */
         .sp-topbar {
           background: #fff; border-bottom: 1px solid #E2E8F0;
-          padding: 1rem 1.75rem;
+          padding: 1rem 1.5rem;
           display: flex; align-items: center; justify-content: space-between;
           gap: 1rem; flex-wrap: wrap;
-          position: sticky; top: 0; z-index: 10;
+          position: sticky; top: -25px; z-index: 10;
         }
         .sp-topbar-left h1 {
           font-family: 'Instrument Serif', serif;

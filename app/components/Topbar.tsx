@@ -54,7 +54,7 @@ export default function Topbar() {
 
       {/* Post notice */}
       <Link
-        href="/notices/new"
+        href="/notices"
         className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 transition-colors text-[12px] font-medium"
       >
         <Plus size={12} strokeWidth={2.5} />
@@ -63,7 +63,7 @@ export default function Topbar() {
 
       {/* Add student */}
       <Link
-        href="/students/new"
+        href="/students"
         className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 transition-colors text-white text-[12px] font-medium shadow-sm shadow-blue-200"
       >
         <Plus size={12} strokeWidth={2.5} />
