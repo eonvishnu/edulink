@@ -40,12 +40,16 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       if (!isMounted) return;
 
       // 🔒 Not logged in
-      if (!firebaseUser) {
-        setUser(null);
-        setProfile(null);
-        setLoading(false);
-        return;
-      }
+     // 🔒 Not logged in
+if (!firebaseUser) {
+  sessionStorage.removeItem("sms_user");
+  sessionStorage.removeItem("sms_school_meta");
+
+  setUser(null);
+  setProfile(null);
+  setLoading(false);
+  return;
+}
 
       setUser(firebaseUser);
 
@@ -57,8 +61,45 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         if (!isMounted || auth.currentUser?.uid !== firebaseUser.uid) return;
 
         if (profileSnap.exists()) {
-          setProfile(profileSnap.data() as UserProfile);
-        } else {
+  const profileData = profileSnap.data() as UserProfile;
+
+  setProfile(profileData);
+
+  // Keep sessionStorage in sync
+  sessionStorage.setItem(
+    "sms_user",
+    JSON.stringify({
+      uid: firebaseUser.uid,
+      email: firebaseUser.email,
+      name: profileData.name ?? firebaseUser.displayName ?? "",
+      role: profileData.role ?? "admin",
+      schoolId: profileData.schoolId ?? "",
+    })
+  );
+
+  // Load school metadata
+  if (profileData.schoolId) {
+    const schoolSnap = await getDoc(
+      doc(db, "schools", profileData.schoolId)
+    );
+
+    if (
+      isMounted &&
+      auth.currentUser?.uid === firebaseUser.uid &&
+      schoolSnap.exists()
+    ) {
+      const school = schoolSnap.data();
+
+      sessionStorage.setItem(
+        "sms_school_meta",
+        JSON.stringify({
+          name: school.name ?? "School",
+          logoUrl: school.logoUrl ?? "",
+        })
+      );
+    }
+  }
+} else {
           // 🔁 Fallback: super admin
           const superSnap = await getDoc(
             doc(db, 'superAdmins', firebaseUser.uid)

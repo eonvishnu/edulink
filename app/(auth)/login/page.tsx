@@ -2,9 +2,8 @@
 
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
-import { auth, db } from "@/lib/firebase";
+import { auth } from "@/lib/firebase";
 import { signInWithEmailAndPassword } from "firebase/auth";
-import { doc, getDoc } from "firebase/firestore";
 
 interface LoginForm {
   email: string;
@@ -21,10 +20,7 @@ export default function LoginPage() {
 
   useEffect(() => {
     setMounted(true);
-    const session = sessionStorage.getItem("sms_auth");
-    if (session === "true") {
-      router.replace("/");
-    }
+    
   }, [router]);
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -33,68 +29,37 @@ export default function LoginPage() {
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError("");
+  e.preventDefault();
+  setError("");
 
-    if (!form.email || !form.password) {
-      setError("Please fill in all fields.");
-      return;
+  if (!form.email || !form.password) {
+    setError("Please fill in all fields.");
+    return;
+  }
+
+  setLoading(true);
+
+  try {
+    await signInWithEmailAndPassword(auth, form.email, form.password);
+
+    window.location.assign("/");
+
+  } catch (err: any) {
+    if (
+      err.code === "auth/user-not-found" ||
+      err.code === "auth/wrong-password" ||
+      err.code === "auth/invalid-credential"
+    ) {
+      setError("Invalid email or password.");
+    } else if (err.code === "auth/too-many-requests") {
+      setError("Too many failed attempts. Try again later.");
+    } else {
+      setError("An error occurred. Please try again.");
     }
 
-    setLoading(true);
-
-    try {
-      const userCredential = await signInWithEmailAndPassword(auth, form.email, form.password);
-      const user = userCredential.user;
-
-      const userSnap = await getDoc(doc(db, "users", user.uid));
-      const userData = userSnap.exists() ? userSnap.data() : {};
-
-      const schoolId = userData?.schoolId ?? null;
-      const name     = userData?.name ?? userData?.displayName ?? user.email ?? "Administrator";
-      const role     = userData?.role ?? "admin";
-
-      if (schoolId) {
-        const schoolSnap = await getDoc(doc(db, "schools", schoolId));
-        if (schoolSnap.exists()) {
-          const s = schoolSnap.data();
-          sessionStorage.setItem("sms_school_meta", JSON.stringify({
-            name   : s.name    ?? "School",
-            logoUrl: s.logoUrl ?? "",
-          }));
-        }
-      }
-
-      sessionStorage.setItem("sms_auth", "true");
-      sessionStorage.setItem("sms_user", JSON.stringify({
-        uid: user.uid,
-        email: user.email,
-        name,
-        role,
-        schoolId,
-      }));
-
-      const token = await user.getIdToken();
-      document.cookie = `__session=${token}; path=/; max-age=3600; SameSite=Lax`;
-
-      window.location.assign("/");
-
-    } catch (err: any) {
-      if (
-        err.code === "auth/user-not-found" ||
-        err.code === "auth/wrong-password" ||
-        err.code === "auth/invalid-credential"
-      ) {
-        setError("Invalid email or password.");
-      } else if (err.code === "auth/too-many-requests") {
-        setError("Too many failed attempts. Try again later.");
-      } else {
-        setError("An error occurred. Please try again.");
-      }
-      setLoading(false);
-    }
-  };
-
+    setLoading(false);
+  }
+};
   if (!mounted) return null;
 
   return (

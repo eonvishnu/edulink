@@ -1,8 +1,10 @@
 import { initializeApp, getApps, getApp } from "firebase/app";
 import { getFirestore } from "firebase/firestore";
 import { getAuth } from "firebase/auth";
-// 1. Add this import
-import { getStorage } from "firebase/storage"; 
+import { getStorage } from "firebase/storage";
+import { getDatabase } from "firebase/database";
+import { getFunctions } from "firebase/functions";
+
 
 const firebaseConfig = {
   apiKey: "AIzaSyBBfXbol0qNNztPNaUmjoRLF2iCFerwFhk",
@@ -14,14 +16,21 @@ const firebaseConfig = {
   appId: "1:1008716070893:web:6a54230ec972005e6a31e4"
 };
 
-// Initialize Firebase
 const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
 
 // Initialize Services
 const db = getFirestore(app);
 const auth = getAuth(app);
+const storage = getStorage(app);
+const rtdb = getDatabase(app);
+const functions = getFunctions(app, "asia-south1");
 
-// 2. Initialize and export Storage
-const storage = getStorage(app); 
-
-export { app, db, auth, storage };
+// Export everything
+export {
+  app,
+  db,
+  auth,
+  storage,
+  rtdb,
+  functions,
+};

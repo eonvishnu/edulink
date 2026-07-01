@@ -8,6 +8,7 @@ import {
   query,
 } from "firebase/firestore";
 import { db } from "@/lib/firebase";
+import { useAuth } from "@/context/AuthContext";
 import { Search, IndianRupee, Users, AlertCircle } from "lucide-react";
 
 interface Invoice {
@@ -38,9 +39,10 @@ interface Invoice {
   }[];
 }
 
-const SCHOOL_ID = "eonschool_001";
-
 export default function FeesDashboardPage() {
+  const { profile } = useAuth();
+  const schoolId = profile?.schoolId ?? "";
+
   const [loading, setLoading] = useState(true);
   const [invoices, setInvoices] = useState<Invoice[]>([]);
 
@@ -56,23 +58,24 @@ const [percentageMode, setPercentageMode] = useState<
   const [mode, setMode] = useState<"term" | "annual">("term");
 
   useEffect(() => {
+    if (!schoolId) return;
     const q = query(
-      collection(db, "schools", SCHOOL_ID, "invoices"),
+      collection(db, "schools", schoolId, "invoices"),
       orderBy("className", "asc")
     );
 
     const unsub = onSnapshot(q, (snap) => {
       const rows: Invoice[] = snap.docs.map((doc) => ({
-        id: doc.id,
-        ...(doc.data() as Invoice),
-      }));
+  ...(doc.data() as Invoice),
+  id: doc.id,
+    }));
 
       setInvoices(rows);
       setLoading(false);
     });
 
     return () => unsub();
-  }, []);
+  }, [schoolId]);
 
   const classes = useMemo(() => {
     return [...new Set(invoices.map((i) => i.className))];

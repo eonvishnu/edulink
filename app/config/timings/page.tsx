@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react';
 import { db } from '@/lib/firebase';
 import { doc, onSnapshot, setDoc } from 'firebase/firestore';
 import { Plus, Check, Trash2, Coffee, Utensils, Save, Info, GripVertical } from 'lucide-react';
+import '@/app/styles/config-timings.css';
 
 // ── Types ──────────────────────────────────────────────────────────────────
 interface TimingSlot {
@@ -84,98 +85,7 @@ export default function TimingsPage() {
 
   return (
     <>
-      <style>{`
-        @import url('https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@300;400;500;600;700&family=Geist+Mono:wght@400;500;600&display=swap');
-
-        .cfg-content-head {
-          padding:1.5rem 2rem; border-bottom:1px solid #F1F5F9; background:#FFFFFF;
-          display:flex; align-items:center; justify-content:space-between;
-          gap:1rem; flex-wrap:wrap; position:sticky; top:0; z-index:5;
-        }
-        .cfg-content-title { font-family:'Instrument Serif',serif; font-size:1.25rem; font-weight:400; color:#0F172A; line-height:1; }
-        .cfg-content-sub { font-size:0.75rem; color:#94A3B8; margin-top:0.25rem; }
-        .cfg-content-body { padding:1.75rem 2rem; }
-
-        .tmg-layout { display:grid; grid-template-columns:1fr 280px; gap:1.5rem; align-items:start; }
-        @media(max-width:900px){ .tmg-layout{grid-template-columns:1fr;} }
-
-        .tmg-banner {
-          display:flex; align-items:flex-start; gap:0.65rem;
-          padding:0.85rem 1rem; border-radius:9px;
-          background:#EFF6FF; border:1px solid #DBEAFE;
-          margin-bottom:1.5rem; font-size:0.78rem; color:#1D4ED8; line-height:1.5;
-        }
-        .tmg-banner svg { flex-shrink:0; margin-top:1px; }
-
-        .tmg-col-heads { display:grid; grid-template-columns:32px 100px 1fr 110px 110px 36px; gap:0.5rem; padding:0 0.25rem; margin-bottom:0.4rem; }
-        .tmg-col-head { font-size:0.6rem; font-weight:700; letter-spacing:0.09em; text-transform:uppercase; color:#94A3B8; }
-
-        .tmg-slot-row {
-          display:grid; grid-template-columns:32px 100px 1fr 110px 110px 36px;
-          gap:0.5rem; align-items:center;
-          background:#FFFFFF; border:1px solid #E2E8F0; border-radius:9px;
-          padding:0.5rem 0.6rem; margin-bottom:0.5rem;
-          transition:border-color 0.12s,box-shadow 0.12s; animation:cfgUp 0.2s ease both;
-        }
-        @keyframes cfgUp { from{opacity:0;transform:translateY(6px)} to{opacity:1;transform:translateY(0)} }
-        .tmg-slot-row:hover { border-color:#CBD5E1; box-shadow:0 2px 8px rgba(15,23,42,0.05); }
-        .tmg-slot-row.dragging { opacity:0.4; }
-        .tmg-slot-row.type-class { border-left:3px solid #2563EB; }
-        .tmg-slot-row.type-break { border-left:3px solid #D97706; }
-        .tmg-slot-row.type-lunch { border-left:3px solid #EA580C; }
-
-        .tmg-drag { color:#E2E8F0; cursor:grab; display:flex; align-items:center; justify-content:center; transition:color 0.12s; }
-        .tmg-drag:hover { color:#94A3B8; }
-        .tmg-drag:active { cursor:grabbing; }
-
-        .tmg-type-sel { font-family:'Geist',sans-serif; font-size:0.72rem; font-weight:600; border:none; outline:none; cursor:pointer; padding:0.3rem 0.5rem; border-radius:6px; width:100%; }
-        .tmg-type-class { background:#EFF6FF; color:#2563EB; }
-        .tmg-type-break { background:#FFFBEB; color:#D97706; }
-        .tmg-type-lunch { background:#FFF7ED; color:#EA580C; }
-
-        .tmg-input { font-family:'Geist',sans-serif; font-size:0.82rem; font-weight:500; color:#0F172A; background:#F8FAFC; border:1px solid #F1F5F9; border-radius:6px; padding:0.35rem 0.55rem; width:100%; outline:none; transition:border-color 0.12s; }
-        .tmg-input:focus { border-color:#93C5FD; background:#FFFFFF; }
-        .tmg-time-input { font-family:'Geist Mono',monospace; font-size:0.78rem; color:#4F46E5; }
-
-        .tmg-del-btn { width:28px; height:28px; border-radius:6px; border:none; background:transparent; cursor:pointer; color:#E2E8F0; display:flex; align-items:center; justify-content:center; transition:all 0.12s; flex-shrink:0; }
-        .tmg-del-btn:hover { background:#FEF2F2; color:#EF4444; }
-
-        .tmg-add-row { display:flex; gap:0.5rem; margin-top:0.75rem; }
-        .tmg-add-btn { flex:1; padding:0.6rem; border-radius:8px; border:1.5px dashed #E2E8F0; background:transparent; cursor:pointer; font-family:'Geist',sans-serif; font-size:0.72rem; font-weight:600; display:flex; align-items:center; justify-content:center; gap:0.35rem; transition:all 0.12s; }
-        .tmg-add-class { color:#93C5FD; }
-        .tmg-add-class:hover { border-color:#93C5FD; color:#2563EB; background:#EFF6FF; }
-        .tmg-add-break { color:#FCD34D; }
-        .tmg-add-break:hover { border-color:#FCD34D; color:#D97706; background:#FFFBEB; }
-        .tmg-add-lunch { color:#FDBA74; }
-        .tmg-add-lunch:hover { border-color:#FDBA74; color:#EA580C; background:#FFF7ED; }
-
-        .tmg-sidebar { display:flex; flex-direction:column; gap:1rem; }
-        .tmg-summary-card { background:#FFFFFF; border:1px solid #E2E8F0; border-radius:11px; overflow:hidden; }
-        .tmg-summary-head { padding:0.85rem 1rem; border-bottom:1px solid #F1F5F9; font-size:0.72rem; font-weight:700; letter-spacing:0.07em; text-transform:uppercase; color:#94A3B8; }
-        .tmg-summary-body { padding:0.75rem 1rem; }
-        .tmg-summary-row { display:flex; align-items:center; justify-content:space-between; padding:0.5rem 0; border-bottom:1px solid #F8FAFC; font-size:0.78rem; }
-        .tmg-summary-row:last-child { border-bottom:none; }
-        .tmg-summary-label { color:#64748B; display:flex; align-items:center; gap:0.4rem; }
-        .tmg-summary-val { font-family:'Geist Mono',monospace; font-weight:600; color:#0F172A; }
-
-        .tmg-timeline { display:flex; flex-direction:column; gap:0.25rem; }
-        .tmg-tl-item { display:flex; align-items:center; gap:0.6rem; padding:0.45rem 0.75rem; border-radius:7px; font-size:0.72rem; }
-        .tmg-tl-dot { width:6px; height:6px; border-radius:50%; flex-shrink:0; }
-        .tmg-tl-label { font-weight:600; color:#0F172A; flex:1; }
-        .tmg-tl-time { font-family:'Geist Mono',monospace; font-size:0.68rem; color:#94A3B8; }
-
-        .tmg-save-bar { background:#FFFFFF; border:1px solid #E2E8F0; border-radius:11px; padding:1rem; display:flex; flex-direction:column; gap:0.6rem; }
-        .tmg-save-btn { width:100%; padding:0.7rem; border-radius:8px; border:none; background:#0F172A; color:#FFFFFF; font-family:'Geist',sans-serif; font-size:0.82rem; font-weight:600; cursor:pointer; display:flex; align-items:center; justify-content:center; gap:0.5rem; transition:all 0.12s; box-shadow:0 1px 3px rgba(15,23,42,0.15); }
-        .tmg-save-btn:hover:not(:disabled) { background:#1E293B; }
-        .tmg-save-btn:disabled { opacity:0.5; cursor:not-allowed; }
-        .tmg-save-btn.saved { background:#16A34A; }
-        .tmg-reset-btn { width:100%; padding:0.55rem; border-radius:8px; border:1px solid #E2E8F0; background:#FFFFFF; color:#64748B; font-family:'Geist',sans-serif; font-size:0.75rem; font-weight:600; cursor:pointer; transition:all 0.12s; }
-        .tmg-reset-btn:hover { border-color:#CBD5E1; color:#0F172A; }
-        .tmg-dirty-notice { font-size:0.7rem; color:#D97706; display:flex; align-items:center; gap:0.3rem; justify-content:center; }
-
-        .cfg-shimmer { height:44px; border-radius:9px; margin-bottom:0.5rem; background:linear-gradient(90deg,#F1F5F9 25%,#E2E8F0 50%,#F1F5F9 75%); background-size:200% 100%; animation:cfgShimmer 1.4s ease-in-out infinite; }
-        @keyframes cfgShimmer { 0%{background-position:200% 0} 100%{background-position:-200% 0} }
-      `}</style>
+      
 
       {/* Header */}
       <div className="cfg-content-head">

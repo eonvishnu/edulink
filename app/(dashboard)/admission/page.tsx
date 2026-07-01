@@ -1,9 +1,9 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { db } from '@/lib/firebase';
 import { useAuth } from '@/context/AuthContext';
-import { collection, addDoc, serverTimestamp } from 'firebase/firestore';
+import { collection, addDoc, onSnapshot, serverTimestamp } from 'firebase/firestore';
 import {
   ChevronRight, ChevronLeft, Check, Loader2, AlertCircle,
   User, Users, MapPin, FileText, GraduationCap, X
@@ -13,6 +13,10 @@ import {
 type Category   = 'General' | 'OBC' | 'SC' | 'ST' | 'EWS';
 type Gender     = 'Male' | 'Female' | 'Other';
 type BloodGroup = 'A+' | 'A-' | 'B+' | 'B-' | 'O+' | 'O-' | 'AB+' | 'AB-' | '';
+
+interface ClassInfo {
+  className: string;
+}
 
 interface StudentInfo {
   name         : string;
@@ -76,7 +80,6 @@ interface AdmissionInfo {
 }
 
 // ── Constants ──────────────────────────────────────────────────────────────
-const GRADES   = Array.from({ length: 12 }, (_, i) => (i + 1).toString());
 const SECTIONS = ['A', 'B', 'C', 'D', 'E'];
 const BLOOD_GROUPS: BloodGroup[] = ['A+', 'A-', 'B+', 'B-', 'O+', 'O-', 'AB+', 'AB-', ''];
 const CATEGORIES: Category[] = ['General', 'OBC', 'SC', 'ST', 'EWS'];
@@ -139,6 +142,19 @@ export default function AdmissionPage() {
   const [error,     setError]     = useState('');
   const [saving,    setSaving]    = useState(false);
   const [success,   setSuccess]   = useState<string | null>(null);
+
+  // ── Load classes from Firestore ───────────────────────────────────────
+  const [classes, setClasses] = useState<ClassInfo[]>([]);
+  useEffect(() => {
+    if (!schoolId) return;
+    const unsub = onSnapshot(collection(db, 'schools', schoolId, 'classes'), snap => {
+      const sorted = snap.docs
+        .map(d => ({ className: d.data().className as string }))
+        .sort((a, b) => parseInt(a.className) - parseInt(b.className));
+      setClasses(sorted);
+    });
+    return () => unsub();
+  }, [schoolId]);
 
   // ── Address sync ──────────────────────────────────────────────────────
   function handleSameAsCurrent(checked: boolean) {
@@ -278,7 +294,7 @@ export default function AdmissionPage() {
         updatedAt:   serverTimestamp(),
       });
 
-      // Also create the student doc immediately (status: pending until approved)
+      // Also create the student doc immediately
       await addDoc(collection(db, 'schools', schoolId, 'students'), {
         profile: {
           name:       student.name,
@@ -299,6 +315,7 @@ export default function AdmissionPage() {
         address: `${address.currentLine1}, ${address.currentCity}`,
         status:      'active',
         admissionId: admRef.id,
+        admissionNo: admission.admissionNumber,
         avatarColor: color,
         createdAt:   serverTimestamp(),
       });
@@ -694,7 +711,7 @@ export default function AdmissionPage() {
               <button className="ap-btn ap-btn-outline" onClick={handleReset}>
                 New Admission
               </button>
-              <a href="/dashboard/students">
+              <a href="/students">
                 <button className="ap-btn ap-btn-primary">
                   View Students
                 </button>
@@ -808,7 +825,7 @@ export default function AdmissionPage() {
                         <select className="ap-select" value={student.lastClassPassed}
                           onChange={e => setStudent({ ...student, lastClassPassed: e.target.value })}>
                           <option value="">—</option>
-                          {GRADES.map(g => <option key={g} value={g}>Class {g}</option>)}
+                          {classes.map(c => <option key={c.className} value={c.className}>Class {c.className}</option>)}
                         </select>
                       </div>
                     </div>
@@ -925,7 +942,7 @@ export default function AdmissionPage() {
                         <select className="ap-select" value={parent.siblingClass}
                           onChange={e => setParent({ ...parent, siblingClass: e.target.value })}>
                           <option value="">—</option>
-                          {GRADES.map(g => <option key={g} value={g}>Class {g}</option>)}
+                          {classes.map(c => <option key={c.className} value={c.className}>Class {c.className}</option>)}
                         </select>
                       </div>
                     </div>
@@ -1049,7 +1066,7 @@ export default function AdmissionPage() {
                         <select className="ap-select" value={admission.applyingForClass}
                           onChange={e => setAdmission({ ...admission, applyingForClass: e.target.value })}>
                           <option value="">—</option>
-                          {GRADES.map(g => <option key={g} value={g}>Class {g}</option>)}
+                          {classes.map(c => <option key={c.className} value={c.className}>Class {c.className}</option>)}
                         </select>
                       </div>
                       <div className="ap-field">

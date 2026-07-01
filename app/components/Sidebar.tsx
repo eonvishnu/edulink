@@ -10,13 +10,14 @@ import {
   Users,
   GraduationCap,
   CreditCard,
-  Calendar,
   BookOpen,
   Clock,
   BarChart2,
   Bell,
   Settings,
   LogOut,
+  ClipboardList,
+  X,
 } from 'lucide-react';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -44,9 +45,9 @@ const NAV: NavSection[] = [
   {
     title: 'Main',
     items: [
-      { label: 'Overview',   href: '/',          icon: LayoutDashboard },
-      { label: 'Students',   href: '/students',  icon: Users,          badge: '1.2k' },
-      { label: 'Teachers',   href: '/teachers',  icon: GraduationCap,  badge: '86'   },
+      { label: 'Overview',   href: '/',           icon: LayoutDashboard },
+      { label: 'Students',   href: '/students',   icon: Users,          badge: '1.2k' },
+      { label: 'Admission',  href: '/admission',  icon: ClipboardList   },
     ],
   },
   {
@@ -60,11 +61,16 @@ const NAV: NavSection[] = [
   {
     title: 'Academic',
     items: [
-      { label: 'Homework',         href: '/homework',   icon: BookOpen     },
       { label: 'Attendance',       href: '/attendance', icon: Clock        },
       { label: 'Results',          href: '/results',    icon: BarChart2    },
       { label: 'Notices',          href: '/notices',    icon: Bell         },
-      { label: 'Configuration',    href: '/config',     icon: Settings     },
+    ],
+  },
+  {
+    title: 'STAFF',
+    items: [
+      { label: 'Teachers',       href: '/teachers', icon: GraduationCap },
+      { label: 'Non-Teaching',    href: '/maintenance', icon: Settings     },
     ],
   },
 ];
@@ -101,7 +107,12 @@ function getAdminName(): string {
 
 // ── Component ─────────────────────────────────────────────────────────────────
 
-export default function Sidebar() {
+interface SidebarProps {
+  open?: boolean;
+  onClose?: () => void;
+}
+
+export default function Sidebar({ open = false, onClose }: SidebarProps) {
   const pathname = usePathname();
   const router   = useRouter();
 
@@ -163,7 +174,6 @@ export default function Sidebar() {
 
   // ── Sign out ───────────────────────────────────────────────────────────────
   const handleSignOut = () => {
-    sessionStorage.removeItem('sms_auth');
     sessionStorage.removeItem('sms_user');
     sessionStorage.removeItem('sms_school_meta'); // clear school cache too
     document.cookie = '__session=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Lax';
@@ -184,13 +194,25 @@ export default function Sidebar() {
   const adminInitial = adminName[0]?.toUpperCase() ?? 'A';
 
   return (
-    <aside className="w-[200px] h-screen bg-[#0f172a] flex flex-col flex-shrink-0 z-40">
+    <>
+      <button
+        type="button"
+        aria-label="Close menu"
+        onClick={onClose}
+        className={`fixed inset-0 z-40 bg-slate-950/45 transition-opacity md:hidden ${
+          open ? 'opacity-100' : 'pointer-events-none opacity-0'
+        }`}
+      />
+
+      <aside className={`fixed inset-y-0 left-0 z-50 w-[260px] bg-[#0B1F3A] flex flex-col flex-shrink-0 shadow-2xl shadow-slate-950/30 transition-transform duration-200 md:relative md:inset-auto md:z-40 md:w-[220px] md:h-screen md:translate-x-0 md:shadow-none ${
+        open ? 'translate-x-0' : '-translate-x-full'
+      }`}>
 
       {/* ── School identity ─────────────────────────────────────────────────── */}
-      <div className="flex items-center gap-2.5 px-4 py-4 border-b border-white/[0.07]">
+      <div className="flex items-center gap-2.5 px-4 py-4 border-b border-white/[0.08]">
 
         {/* Logo or initials avatar */}
-        <div className="w-8 h-8 rounded-lg flex-shrink-0 overflow-hidden border border-white/10">
+        <div className="w-9 h-9 rounded-lg flex-shrink-0 overflow-hidden ring-1 ring-white/15">
           {schoolLoad ? (
             // Skeleton while loading
             <div className="w-full h-full bg-white/[0.06] animate-pulse rounded-lg" />
@@ -201,8 +223,8 @@ export default function Sidebar() {
               className="w-full h-full object-cover"
             />
           ) : (
-            // Initials fallback — same gradient style as the rest of the app
-            <div className="w-full h-full bg-gradient-to-br from-blue-600/70 to-violet-600/70 flex items-center justify-center text-white text-[10px] font-bold">
+            // Initials fallback — brand navy/gold tint
+            <div className="w-full h-full bg-white/10 flex items-center justify-center text-white text-[11px] font-semibold">
               {initials}
             </div>
           )}
@@ -217,20 +239,29 @@ export default function Sidebar() {
             </div>
           ) : (
             <>
-              <p className="text-white text-[12px] font-semibold leading-tight tracking-tight truncate">
+              <p className="text-white text-[13px] font-semibold leading-tight tracking-tight truncate">
                 {school?.name ?? 'School'}
               </p>
-              <p className="text-white/35 text-[10px] leading-tight mt-0.5">Admin Portal</p>
+              <p className="text-slate-400 text-[10px] leading-tight mt-0.5 uppercase tracking-wider">Admin Portal</p>
             </>
           )}
         </div>
+
+        <button
+          type="button"
+          onClick={onClose}
+          className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-white/[0.08] hover:text-white md:hidden"
+          aria-label="Close menu"
+        >
+          <X size={16} strokeWidth={2.4} />
+        </button>
       </div>
 
       {/* ── Nav ────────────────────────────────────────────────────────────── */}
-      <nav className="flex-1 overflow-y-auto py-3 px-2">
+      <nav className="flex-1 overflow-y-auto py-3 px-2.5">
         {NAV.map((section) => (
-          <div key={section.title} className="mb-3">
-            <p className="text-white/30 text-[9px] font-semibold uppercase tracking-widest px-2 py-1.5">
+          <div key={section.title} className="mb-4">
+            <p className="text-slate-500 text-[10px] font-semibold uppercase tracking-widest px-2.5 py-1.5">
               {section.title}
             </p>
 
@@ -241,25 +272,26 @@ export default function Sidebar() {
                 <Link
                   key={item.href}
                   href={item.href}
+                  onClick={onClose}
                   className={`
-                    flex items-center gap-2.5 px-2.5 py-2 rounded-lg mb-0.5 text-[12px] font-medium
+                    flex items-center gap-2.5 px-2.5 py-2 rounded-lg mb-0.5 text-[13px] font-medium
                     transition-all duration-150
                     ${active
-                      ? 'bg-blue-600 text-white'
-                      : 'text-white/55 hover:bg-white/[0.07] hover:text-white'
+                      ? 'bg-white/10 text-white ring-1 ring-white/10'
+                      : 'text-slate-400 hover:bg-white/[0.06] hover:text-white'
                     }
                   `}
                 >
                   <item.icon
-                    size={14}
-                    className={active ? 'text-white' : 'text-white/50'}
+                    size={15}
+                    className={active ? 'text-emerald-400' : 'text-slate-500'}
                     strokeWidth={2}
                   />
                   <span className="flex-1 truncate">{item.label}</span>
                   {item.badge && (
                     <span
                       className={`text-[9px] px-1.5 py-0.5 rounded-full font-medium
-                        ${active ? 'bg-white/20 text-white' : 'bg-white/10 text-white/50'}
+                        ${active ? 'bg-white/15 text-white' : 'bg-white/[0.06] text-slate-400'}
                       `}
                     >
                       {item.badge}
@@ -273,30 +305,31 @@ export default function Sidebar() {
       </nav>
 
       {/* ── Footer ─────────────────────────────────────────────────────────── */}
-      <div className="border-t border-white/[0.07] p-2">
+      <div className="border-t border-white/[0.08] p-2.5">
         <Link
-          href="/settings"
-          className="flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-white/45 hover:bg-white/[0.07] hover:text-white transition-all text-[12px] font-medium mb-0.5"
+          href="/config/general"
+          className="flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-slate-400 hover:bg-white/[0.06] hover:text-white transition-all text-[13px] font-medium mb-0.5"
         >
-          <Settings size={14} strokeWidth={2} />
-          Settings
+          <Settings size={15} strokeWidth={2} />
+          Configuration
         </Link>
         <button
           onClick={handleSignOut}
-          className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-white/45 hover:bg-white/[0.07] hover:text-red-400 transition-all text-[12px] font-medium"
+          className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-slate-400 hover:bg-red-500/10 hover:text-red-400 transition-all text-[13px] font-medium"
         >
-          <LogOut size={14} strokeWidth={2} />
+          <LogOut size={15} strokeWidth={2} />
           Sign out
         </button>
 
         {/* Admin identity */}
-        <div className="flex items-center gap-2 px-2.5 pt-3 mt-1 border-t border-white/[0.07]">
-          <div className="w-6 h-6 rounded-full bg-gradient-to-br from-blue-500 to-violet-500 flex items-center justify-center text-white text-[9px] font-bold flex-shrink-0">
+        <div className="flex items-center gap-2.5 px-2.5 pt-3 mt-2 border-t border-white/[0.08]">
+          <div className="w-6.5 h-6.5 rounded-full bg-white/10 ring-1 ring-white/15 flex items-center justify-center text-white text-[10px] font-semibold flex-shrink-0">
             {adminInitial}
           </div>
-          <span className="text-white/55 text-[11px] truncate">{adminName}</span>
+          <span className="text-slate-300 text-[12px] truncate">{adminName}</span>
         </div>
       </div>
-    </aside>
+      </aside>
+    </>
   );
 }
